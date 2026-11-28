@@ -66,7 +66,7 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest -q                       # skenario TC otomatis, tanpa layanan eksternal
 .venv/bin/ruff check .
 
-# Butuh mock DB + Ollama berjalan (GEOSAT_DB_HOST=127.0.0.1, GEOSAT_DB_PORT=3307, LLM_BASE_URL=http://127.0.0.1:11434/v1)
+# Butuh mock DB + Ollama berjalan (GEOSAT_DB_HOST=127.0.0.1, GEOSAT_DB_PORT=3317, LLM_BASE_URL=http://127.0.0.1:11434/v1)
 .venv/bin/python -m scripts.chat --phone 6281234567890 "posisi kapal" "2" "cuacanya gimana?"
 .venv/bin/python -m scripts.evaluate intent     # TC-03
 .venv/bin/python -m scripts.evaluate latency    # TC-15

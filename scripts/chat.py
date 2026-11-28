@@ -11,12 +11,14 @@ import itertools
 import time
 
 from app import main, store, whatsapp
+from app.llm_service import warm_up
 
 _ids = itertools.count()
 
 
 async def run(phone: str, texts: list[str]) -> None:
     store.init()
+    await warm_up()
 
     async def print_reply(to_phone: str, text: str) -> bool:
         print(f"\nBot:\n{text}\n")

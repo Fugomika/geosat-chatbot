@@ -57,3 +57,12 @@ def test_match_vessel_ignores_case_and_prefix():
     assert match_vessel(vessels, "samudra")["name"] == "KM Samudra Indah"
     assert match_vessel(vessels, "bahari") is None
     assert match_vessel(vessels, "Mutiara Timur") is None
+
+
+def test_llm_ship_name_must_appear_in_message():
+    from app.llm_service import _mentioned
+
+    assert _mentioned("KM Bahari Jaya", "posisi bahari jaya dong")
+    assert _mentioned("Laut Biru", "BBM KM LAUT BIRU berapa?")
+    assert not _mentioned("KM Bahari Jaya", "lokasi kapal dong")
+    assert not _mentioned("KM Laut Biru", "kondisi laut di sekitar kapal")

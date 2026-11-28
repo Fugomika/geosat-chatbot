@@ -87,7 +87,7 @@ def latest_sensor(mobile_id: int) -> Optional[dict[str, Any]]:
     return rows[0] if rows else None
 
 
-def _normalize_ship_name(name: str) -> str:
+def normalize_ship_name(name: str) -> str:
     n = re.sub(r"\s+", " ", (name or "").strip().lower())
     return re.sub(r"^(km|k\.m\.|kmn|mv|m\.v\.|tb|kt|kapal)\s+", "", n).strip()
 
@@ -97,12 +97,12 @@ def match_vessel(vessels: list[dict[str, Any]], text: str) -> Optional[dict[str,
 
     None bila tidak ada atau ambigu. Kapal di luar daftar milik client tidak pernah cocok (SRS-FR-07).
     """
-    target = _normalize_ship_name(text)
+    target = normalize_ship_name(text)
     if not target:
         return None
     full, partial = [], []
     for vessel in vessels:
-        name = _normalize_ship_name(vessel["name"])
+        name = normalize_ship_name(vessel["name"])
         if not name:
             continue
         if name == target:

@@ -34,7 +34,7 @@ services:
     volumes:
       - ./dev/mock_bot_views.sql:/docker-entrypoint-initdb.d/01-mock.sql:ro
     ports:
-      - "127.0.0.1:3307:3306"
+      - "127.0.0.1:3317:3306"
 
 volumes:
   bot-data:

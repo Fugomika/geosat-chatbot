@@ -14,7 +14,7 @@ from app import geosat, messages, store, whatsapp
 from app.config import get_settings
 from app.intents import HANDLERS, MENU_NUMBERS
 from app.intents.weather import WeatherUnavailable
-from app.llm_service import LLMUnavailable, classify
+from app.llm_service import LLMUnavailable, classify, warm_up
 from app.utils import mask_number, normalize_phone, verify_webhook_signature
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -36,9 +36,10 @@ async def _purge_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     store.init()
-    task = asyncio.create_task(_purge_loop())
+    tasks = [asyncio.create_task(_purge_loop()), asyncio.create_task(warm_up())]
     yield
-    task.cancel()
+    for task in tasks:
+        task.cancel()
 
 
 app = FastAPI(title="GEOSAT WhatsApp Bot", lifespan=lifespan)
