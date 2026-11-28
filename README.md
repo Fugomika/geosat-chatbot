@@ -77,3 +77,20 @@ Waktu pada data mock dibuat relatif terhadap saat container MySQL pertama kali d
 dianggap tidak terkini; buat ulang container `mock-db` untuk menyegarkan.
 
 Nomor uji pada data mock: `6281234567890` (4 kapal dari 2 akun), `6281111111111` (1 kapal).
+
+## Deploy di VPS kecil (dipakai untuk demo)
+
+VPS 2 GB RAM tidak cukup untuk Qwen2.5 3B, jadi LLM dijalankan di mesin lain dan dibuka ke VPS lewat reverse SSH
+tunnel (port Ollama tidak pernah terbuka ke internet):
+
+```bash
+# di VPS (root repo): bot + Caddy (HTTPS otomatis) + MySQL mock
+echo "BOT_DOMAIN=geosat.fugomika.dev" >> .env      # opsional, ini nilai bawaan
+docker compose -f deploy/docker-compose.vps.yml --profile dev up -d --build
+
+# di mesin yang menjalankan Ollama
+VPS=user@host KEY=~/.ssh/key.pem ./deploy/llm-tunnel.sh
+```
+
+Caddy hanya meneruskan `/`, `/health`, dan `/webhook`. Bila tunnel LLM putus, bot tetap membalas dengan menu
+bernomor (SRS-FR-23).

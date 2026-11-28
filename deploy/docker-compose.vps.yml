@@ -1,0 +1,50 @@
+# VPS kecil (2 GB RAM): bot + Caddy di VPS, LLM di mesin lain yang menyambung lewat reverse SSH tunnel
+# ke 127.0.0.1:11434 di VPS (lihat deploy/llm-tunnel.sh). Jalankan dari root repo:
+#   docker compose -f deploy/docker-compose.vps.yml --profile dev up -d --build
+services:
+  bot:
+    build: ..
+    env_file: ../.env
+    environment:
+      BOT_DB_PATH: /app/data/bot.sqlite3
+      PORT: "8000"
+    # Jaringan host supaya bot bisa memakai tunnel 127.0.0.1:11434 dan MySQL 127.0.0.1:3317.
+    network_mode: host
+    volumes:
+      - bot-data:/app/data
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    network_mode: host
+    environment:
+      BOT_DOMAIN: ${BOT_DOMAIN:-geosat.fugomika.dev}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+  mock-db:
+    profiles: ["dev"]
+    image: mysql:8.0
+    command: ["--performance-schema=OFF", "--innodb-buffer-pool-size=64M"]
+    environment:
+      MYSQL_ROOT_PASSWORD_FILE: /run/secrets/mysql_root
+      TZ: UTC
+    secrets:
+      - mysql_root
+    volumes:
+      - ../dev/mock_bot_views.sql:/docker-entrypoint-initdb.d/01-mock.sql:ro
+    ports:
+      - "127.0.0.1:3317:3306"
+    restart: unless-stopped
+
+secrets:
+  mysql_root:
+    file: ./mysql_root_password.txt
+
+volumes:
+  bot-data:
+  caddy-data:
+  caddy-config:

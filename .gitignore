@@ -8,3 +8,4 @@ venv/
 data/
 *.sqlite3
 .ruff_cache/
+deploy/mysql_root_password.txt
