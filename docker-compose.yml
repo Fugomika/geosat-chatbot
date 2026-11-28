@@ -1,0 +1,41 @@
+services:
+  bot:
+    build: .
+    env_file: .env
+    environment:
+      BOT_DB_PATH: /app/data/bot.sqlite3
+    ports:
+      - "127.0.0.1:${BOT_PORT:-8000}:8000"
+    volumes:
+      - bot-data:/app/data
+    depends_on:
+      - ollama
+    restart: unless-stopped
+
+  ollama:
+    image: ollama/ollama:0.40.10
+    environment:
+      OLLAMA_NUM_PARALLEL: "4"
+      OLLAMA_KEEP_ALIVE: "24h"
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama-models:/root/.ollama
+    restart: unless-stopped
+
+  # Hanya untuk pengembangan: MySQL berisi data ilustrasi berbentuk view bot_*.
+  # Jalankan dengan: docker compose --profile dev up
+  mock-db:
+    profiles: ["dev"]
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: dev_root_password
+      TZ: UTC
+    volumes:
+      - ./dev/mock_bot_views.sql:/docker-entrypoint-initdb.d/01-mock.sql:ro
+    ports:
+      - "127.0.0.1:3307:3306"
+
+volumes:
+  bot-data:
+  ollama-models:

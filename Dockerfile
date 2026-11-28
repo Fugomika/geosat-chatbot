@@ -8,6 +8,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY . .
+COPY app ./app
+RUN useradd --create-home bot && mkdir -p /app/data && chown bot /app/data
+USER bot
 
-CMD uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}
+EXPOSE 8000
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}"]

@@ -1,161 +1,64 @@
-"""GEOSAT WhatsApp Webhook - Orkestrator (SRS-FR-01, UC-01 s.d. UC-05).
-
-Alur: webhook Meta -> verifikasi signature -> validasi user (UC-01)
--> konteks 15 menit / klasifikasi intent LLM -> disambiguasi kapal (UC-02)
--> eksekusi intent dari DB & Open-Meteo (UC-03/04/05) -> format SRS 3.1
--> kirim ke WhatsApp -> simpan log (SRS-FR-24).
-"""
+"""Webhook WhatsApp dan alur percakapan (SRS-FR-01..25, UC-01..UC-06)."""
+import asyncio
 import json
 import logging
-from datetime import datetime
+import time
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Optional
 
-import httpx
 from fastapi import BackgroundTasks, FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
+from app import geosat, messages, store, whatsapp
 from app.config import get_settings
-from app.db import (
-    get_context,
-    get_position,
-    get_sensor,
-    get_user_and_ships,
-    match_ship,
-    save_context,
-    save_log,
-)
-from app.llm_service import classify_intent
-from app.utils import WIB, format_date_wib, format_decimal_id, verify_webhook_signature
+from app.intents import HANDLERS, MENU_NUMBERS
+from app.intents.weather import WeatherUnavailable
+from app.llm_service import LLMUnavailable, classify
+from app.utils import mask_number, normalize_phone, verify_webhook_signature
 
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("geosat")
 
-app = FastAPI(title="GEOSAT WhatsApp Bot")
+GREETINGS = {"halo", "hallo", "hai", "hi", "hello", "menu", "bantuan", "help", "mulai", "start", "p"}
+PURGE_INTERVAL_SECONDS = 6 * 3600
+
+
+async def _purge_loop() -> None:
+    while True:
+        try:
+            store.purge_expired()
+        except Exception:
+            logger.exception("Gagal membersihkan data kedaluwarsa")
+        await asyncio.sleep(PURGE_INTERVAL_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    store.init()
+    task = asyncio.create_task(_purge_loop())
+    yield
+    task.cancel()
+
+
+app = FastAPI(title="GEOSAT WhatsApp Bot", lifespan=lifespan)
 
 
 @app.get("/")
 async def root() -> HTMLResponse:
-    """Landing page sederhana (dipakai Meta untuk validasi website bisnis)."""
+    """Halaman sederhana untuk validasi website bisnis oleh Meta."""
     return HTMLResponse(
-        "<!DOCTYPE html>\n"
-        '<html lang="id">\n'
-        "<head>\n"
-        '<meta charset="utf-8">\n'
-        '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-        "<title>GEOSAT - Sistem Reporting Satelit Kapal</title>\n"
-        "</head>\n"
-        "<body>\n"
-        "<h1>GEOSAT</h1>\n"
-        "<p>Sistem Reporting Satelit Kapal Berbasis LLM Melalui WhatsApp.</p>\n"
-        "</body>\n"
-        "</html>"
+        '<!DOCTYPE html><html lang="id"><head><meta charset="utf-8">'
+        '<meta name="viewport" content="width=device-width, initial-scale=1">'
+        "<title>GEOSAT Chatbot</title></head><body><h1>GEOSAT</h1>"
+        "<p>Sistem Reporting Satelit Kapal Berbasis LLM melalui WhatsApp.</p></body></html>"
     )
 
-# ------------------------------------------------------------
-# Template respons (SRS 3.1 - dipakai persis)
-# ------------------------------------------------------------
 
-TPL_POSITION = (
-    "*Posisi {nama_kapal}*\n"
-    "Koordinat: {lat}, {lon}\n"
-    "Kecepatan: {speed} knot | Haluan: {heading}°\n"
-    "Laporan terakhir: {time}\n"
-    "Peta: https://maps.google.com/?q={lat},{lon}"
-)
+@app.get("/health")
+async def health() -> dict[str, str]:
+    return {"status": "ok"}
 
-TPL_WEATHER = (
-    "*Cuaca di sekitar {nama_kapal}*\n"
-    "Kondisi: {code}\n"
-    "Suhu udara: {temp} °C\n"
-    "Angin: {wind} km/jam\n"
-    "Sumber: Open-Meteo, {time} (prakiraan)"
-)
-
-TPL_SENSOR = (
-    "*Data sensor {nama_kapal}*\n"
-    "Waktu data: {time}\n"
-    "RPM mesin 1: {rpm1} | RPM mesin 2: {rpm2}\n"
-    "BBM: {fuel} L dari kapasitas {cap} L\n"
-    "Suhu ruang mesin: {temp_eng} °C | Suhu perangkat: {temp_dev} °C\n"
-    "Tegangan: {volt} V | Arus: {curr} A"
-)
-
-TPL_MENU = (
-    "Halo! Saya dapat membantu informasi kapal Anda:\n"
-    "1. Posisi kapal\n"
-    "2. Cuaca di sekitar kapal\n"
-    "3. Data sensor kapal\n"
-    "\n"
-    "Balas dengan nomor menu atau tulis pertanyaan, misalnya *posisi KM Bahari Jaya*."
-)
-
-MSG_UNREGISTERED = (
-    "Maaf, nomor Anda belum terdaftar di sistem GEOSAT. "
-    "Hubungi administrator untuk pendaftaran."
-)
-
-MSG_UNSUPPORTED = (
-    "Maaf, saya hanya dapat membantu informasi kapal Anda "
-    "(posisi, cuaca, dan data sensor).\n\n" + TPL_MENU
-)
-
-MSG_NO_POSITION = "Maaf, data posisi *{nama_kapal}* belum tersedia."
-
-MSG_NO_SENSOR = "Maaf, data sensor *{nama_kapal}* saat ini tidak tersedia."
-
-MSG_WEATHER_FAILED = (
-    "Maaf, informasi cuaca untuk *{nama_kapal}* sedang tidak dapat diambil. "
-    "Silakan coba lagi beberapa saat."
-)
-
-INTENT_BY_MENU_NUMBER = {
-    "1": "get_ship_position",
-    "2": "get_ship_weather",
-    "3": "get_ship_sensor",
-}
-
-# Deskripsi kode cuaca WMO (Open-Meteo) dalam Bahasa Indonesia
-WMO_CODES = {
-    0: "Cerah", 1: "Cerah berawan", 2: "Berawan sebagian", 3: "Berawan",
-    45: "Berkabut", 48: "Berkabut (embun beku)",
-    51: "Gerimis ringan", 53: "Gerimis", 55: "Gerimis lebat",
-    56: "Gerimis beku ringan", 57: "Gerimis beku",
-    61: "Hujan ringan", 63: "Hujan sedang", 65: "Hujan lebat",
-    66: "Hujan beku ringan", 67: "Hujan beku",
-    71: "Salju ringan", 73: "Salju sedang", 75: "Salju lebat", 77: "Butiran salju",
-    80: "Hujan singkat ringan", 81: "Hujan singkat", 82: "Hujan singkat lebat",
-    85: "Salju singkat ringan", 86: "Salju singkat",
-    95: "Badai petir", 96: "Badai petir dengan es ringan", 99: "Badai petir dengan es",
-}
-
-
-# ------------------------------------------------------------
-# Pengirim pesan WhatsApp
-# ------------------------------------------------------------
-
-async def send_whatsapp(to_phone: str, text: str) -> None:
-    s = get_settings()
-    url = f"{s.WA_GRAPH_URL}/{s.WA_PHONE_NUMBER_ID}/messages"
-    payload = {
-        "messaging_product": "whatsapp",
-        "to": to_phone,
-        "type": "text",
-        "text": {"body": text},
-    }
-    try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.post(
-                url, json=payload, headers={"Authorization": f"Bearer {s.WA_TOKEN}"}
-            )
-            if resp.status_code >= 400:
-                logger.error("Gagal kirim WA (%s): %s", resp.status_code, resp.text)
-    except httpx.HTTPError:
-        logger.exception("HTTP error saat mengirim pesan WA")
-
-
-# ------------------------------------------------------------
-# Webhook endpoints (SRS-FR-01)
-# ------------------------------------------------------------
 
 @app.get("/webhook")
 async def verify_webhook(
@@ -163,24 +66,18 @@ async def verify_webhook(
     hub_verify_token: str = Query("", alias="hub.verify_token"),
     hub_challenge: str = Query("", alias="hub.challenge"),
 ) -> PlainTextResponse:
-    """Verifikasi webhook dari Meta (hub.mode=subscribe + verify token)."""
-    s = get_settings()
-    if hub_mode == "subscribe" and hub_verify_token == s.WA_VERIFY_TOKEN:
+    if hub_mode == "subscribe" and hub_verify_token == get_settings().WA_VERIFY_TOKEN:
         return PlainTextResponse(hub_challenge)
     return PlainTextResponse("Forbidden", status_code=403)
 
 
 @app.post("/webhook")
 async def receive_webhook(request: Request, background: BackgroundTasks) -> JSONResponse:
-    """Terima pesan masuk. WAJIB verifikasi X-Hub-Signature-256 sebelum diproses."""
-    s = get_settings()
+    received_at = time.monotonic()
     body = await request.body()
-    signature = request.headers.get("X-Hub-Signature-256", "")
-
-    if not verify_webhook_signature(body, signature, s.WA_APP_SECRET):
-        logger.warning("Webhook signature tidak valid dari %s", request.client)
+    if not verify_webhook_signature(body, request.headers.get("X-Hub-Signature-256"), get_settings().WA_APP_SECRET):
+        logger.warning("Tanda tangan webhook tidak valid")
         return JSONResponse({"error": "invalid signature"}, status_code=401)
-
     try:
         payload = json.loads(body)
     except ValueError:
@@ -188,207 +85,141 @@ async def receive_webhook(request: Request, background: BackgroundTasks) -> JSON
 
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
-            value = change.get("value", {})
-            for message in value.get("messages", []):
-                # Proses di background agar Meta langsung menerima 200 (hindari retry).
-                background.add_task(handle_message, message)
-
+            for message in change.get("value", {}).get("messages", []):
+                message_id = message.get("id")
+                if message_id and not store.mark_processed(message_id):
+                    continue
+                background.add_task(handle_message, message, received_at)
+    # Balas 200 secepatnya; Meta mengirim ulang webhook yang tidak segera dibalas.
     return JSONResponse({"status": "ok"})
 
 
-# ------------------------------------------------------------
-# Penanganan pesan (UC-01 s.d. UC-05)
-# ------------------------------------------------------------
+@dataclass
+class Outcome:
+    reply: str
+    status: str
+    intent: Optional[str] = None
+    ship_name: Optional[str] = None
+    llm_called: bool = False
+    db_called: bool = False
 
-async def handle_message(message: dict[str, Any]) -> None:
-    if message.get("type") != "text":
-        phone = message.get("from", "")
-        await send_whatsapp(phone, "Maaf, saat ini saya hanya dapat memproses pesan teks.\n\n" + TPL_MENU)
+
+async def handle_message(message: dict[str, Any], received_at: float) -> None:
+    phone = normalize_phone(message.get("from", ""))
+    if not phone:
         return
-
-    phone = message.get("from", "")
-    text = (message.get("text", {}).get("body") or "").strip()
-    if not phone or not text:
-        return
-
     try:
-        await process_message(phone, text)
+        outcome = await process(phone, message)
     except Exception:
-        logger.exception("Error memproses pesan dari %s", phone)
-        save_log(phone, text, status="error")
-        await send_whatsapp(phone, "Terjadi kesalahan pada sistem. Silakan coba lagi.")
+        logger.exception("Gagal memproses pesan dari %s", mask_number(phone))
+        outcome = Outcome(messages.INTERNAL_ERROR, "error")
 
-
-async def process_message(phone: str, text: str) -> None:
-    # ---- UC-01: validasi user terdaftar ----
-    user = get_user_and_ships(phone)
-    if not user:
-        save_log(phone, text, status="unregistered")
-        await send_whatsapp(phone, MSG_UNREGISTERED)
-        return
-
-    ships = user.get("ships", [])
-
-    # ---- Konteks 15 menit: user sedang memilih kapal (UC-02) ----
-    ctx = get_context(phone)
-    if ctx and ctx.get("pending_intent"):
-        picked = resolve_ship_choice(text, ships)
-        if picked:
-            save_context(phone, None)  # konteks selesai
-            await execute_intent(phone, text, ctx["pending_intent"], picked, ships)
-            return
-        # Balasan bukan pilihan -> batalkan konteks, proses sebagai pesan baru.
-        save_context(phone, None)
-
-    # ---- Pesan menu / angka tanpa konteks ----
-    if text.lower() in ("menu", "halo", "hallo", "hai", "hi", "start", "mulai"):
-        save_log(phone, text, intent="menu")
-        await send_whatsapp(phone, TPL_MENU)
-        return
-
-    if text in INTENT_BY_MENU_NUMBER:
-        intent = INTENT_BY_MENU_NUMBER[text]
-        if len(ships) == 1:
-            await execute_intent(phone, text, intent, ships[0], ships)
-        else:
-            save_context(phone, intent)
-            await send_whatsapp(phone, build_ship_picker(ships))
-        return
-
-    # ---- SRS-FR-08: LLM hanya untuk ekstraksi intent & nama kapal ----
-    result = classify_intent(text, [s["ship_name"] for s in ships])
-    intent = result["name"]
-    llm_ship_name = result["arguments"].get("ship_name", "")
-
-    if intent == "handle_unsupported":
-        save_log(phone, text, intent="unsupported")
-        await send_whatsapp(phone, MSG_UNSUPPORTED)
-        return
-
-    # ---- UC-02: disambiguasi kapal ----
-    ship = match_ship(ships, llm_ship_name) if llm_ship_name else None
-    if ship is None and len(ships) == 1:
-        ship = ships[0]
-    if ship is None:
-        save_context(phone, intent)
-        save_log(phone, text, intent=intent, status="pending_ship_choice")
-        await send_whatsapp(phone, build_ship_picker(ships))
-        return
-
-    await execute_intent(phone, text, intent, ship, ships)
-
-
-def resolve_ship_choice(text: str, ships: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
-    """User membalas angka 1..N atau nama kapal saat diminta memilih."""
-    t = text.strip()
-    if t.isdigit():
-        idx = int(t)
-        if 1 <= idx <= len(ships):
-            return ships[idx - 1]
-        return None
-    return match_ship(ships, t)
-
-
-def build_ship_picker(ships: list[dict[str, Any]]) -> str:
-    lines = [f"{i}. {s['ship_name']}" for i, s in enumerate(ships, 1)]
-    return (
-        "Anda memiliki beberapa kapal. Balas dengan angka untuk memilih kapal:\n"
-        + "\n".join(lines)
+    sent = await whatsapp.send_text(phone, outcome.reply)
+    duration_ms = int((time.monotonic() - received_at) * 1000)
+    store.save_log(
+        phone,
+        outcome.status if sent else f"{outcome.status}|send_failed",
+        duration_ms,
+        intent=outcome.intent,
+        ship_name=outcome.ship_name,
+        llm_called=outcome.llm_called,
+        db_called=outcome.db_called,
     )
 
 
-# ------------------------------------------------------------
-# Eksekusi intent (UC-03 posisi, UC-04 cuaca, UC-05 sensor)
-# ------------------------------------------------------------
+async def process(phone: str, message: dict[str, Any]) -> Outcome:
+    # UC-01 alur 2a: batas permintaan dicek sebelum basis data dan LLM dipanggil (SRS-FR-25).
+    if store.hit_rate_limit(phone):
+        return Outcome(messages.RATE_LIMITED, "rate_limited")
 
-async def execute_intent(
-    phone: str, text_in: str, intent: str, ship: dict[str, Any], ships: list[dict[str, Any]]
-) -> None:
-    ship_name = ship["ship_name"]
-    ship_id = ship["id"]
-
-    if intent == "get_ship_position":
-        reply = build_position_reply(ship_id, ship_name)
-    elif intent == "get_ship_weather":
-        reply = await build_weather_reply(ship_id, ship_name)
-    elif intent == "get_ship_sensor":
-        reply = build_sensor_reply(ship_id, ship_name)
-    else:
-        reply = MSG_UNSUPPORTED
-
-    save_log(phone, text_in, intent=intent, ship_name=ship_name, message_out=reply)
-    await send_whatsapp(phone, reply)
-
-
-def build_position_reply(ship_id: int, ship_name: str) -> str:
-    pos = get_position(ship_id)
-    if not pos:
-        return MSG_NO_POSITION.format(nama_kapal=ship_name)
-    # SRS 3.1: koordinat & link maps pakai TITIK; kecepatan pakai KOMA.
-    lat = f"{float(pos['latitude']):.6f}"
-    lon = f"{float(pos['longitude']):.6f}"
-    return TPL_POSITION.format(
-        nama_kapal=ship_name,
-        lat=lat,
-        lon=lon,
-        speed=format_decimal_id(pos["speed_knots"], 1),
-        heading=int(pos["heading"]),
-        time=format_date_wib(pos["reported_at"]),
-    )
-
-
-async def build_weather_reply(ship_id: int, ship_name: str) -> str:
-    pos = get_position(ship_id)
-    if not pos:
-        return MSG_NO_POSITION.format(nama_kapal=ship_name)
-
-    s = get_settings()
-    params = {
-        "latitude": float(pos["latitude"]),
-        "longitude": float(pos["longitude"]),
-        "current": "weather_code,temperature_2m,wind_speed_10m",
-        "timezone": "Asia/Jakarta",
-    }
     try:
-        async with httpx.AsyncClient(timeout=15) as client:
-            resp = await client.get(s.OPEN_METEO_URL, params=params)
-            resp.raise_for_status()
-            data = resp.json()
-        current = data["current"]
-    except (httpx.HTTPError, KeyError, ValueError):
-        logger.exception("Gagal mengambil cuaca Open-Meteo untuk %s", ship_name)
-        return MSG_WEATHER_FAILED.format(nama_kapal=ship_name)
+        member_ids = await asyncio.to_thread(geosat.find_member_ids, phone)
+        if not member_ids:
+            return Outcome(messages.UNREGISTERED, "unregistered", db_called=True)
+        vessels = await asyncio.to_thread(geosat.list_vessels, member_ids)
+    except geosat.GeosatUnavailable:
+        logger.exception("Basis data GEOSAT tidak dapat diakses")
+        return Outcome(messages.GEOSAT_DOWN, "geosat_unavailable", db_called=True)
 
-    code = WMO_CODES.get(int(current["weather_code"]), f"Kode {current['weather_code']}")
-    now_wib = datetime.now(WIB)
-    return TPL_WEATHER.format(
-        nama_kapal=ship_name,
-        code=code,
-        temp=format_decimal_id(current["temperature_2m"], 1),
-        wind=format_decimal_id(current["wind_speed_10m"], 1),
-        time=format_date_wib(now_wib),
-    )
+    if not vessels:
+        return Outcome(messages.NO_VESSELS, "no_vessels", db_called=True)
+
+    if message.get("type") != "text":
+        return Outcome(messages.NOT_TEXT, "not_text", db_called=True)
+
+    text = (message.get("text", {}).get("body") or "").strip()
+    outcome = await process_text(phone, text, vessels)
+    outcome.db_called = True
+    return outcome
 
 
-def build_sensor_reply(ship_id: int, ship_name: str) -> str:
-    sensor = get_sensor(ship_id)
-    if not sensor:
-        return MSG_NO_SENSOR.format(nama_kapal=ship_name)
+async def process_text(phone: str, text: str, vessels: list[dict[str, Any]]) -> Outcome:
+    ctx = store.get_context(phone) or {}
+    last_vessel = next((v for v in vessels if v["mobile_id"] == ctx.get("last_mobile_id")), None)
 
-    rpm1, rpm2 = int(sensor["rpm_engine_1"]), int(sensor["rpm_engine_2"])
-    # RPM 0 = sensor tidak mengirim nilai / kapal tanpa sensor aktif.
-    if rpm1 == 0 and rpm2 == 0:
-        return MSG_NO_SENSOR.format(nama_kapal=ship_name)
+    # UC-02: client sedang memilih kapal untuk permintaan yang tertunda.
+    pending = ctx.get("pending_intent")
+    if pending:
+        if text.isdigit():
+            idx = int(text)
+            if 1 <= idx <= len(vessels):
+                return await run_intent(phone, pending, vessels[idx - 1])
+            return Outcome(messages.vessel_picker(vessels), "pending_vessel_choice", intent=pending)
+        picked = geosat.match_vessel(vessels, text)
+        if picked:
+            return await run_intent(phone, pending, picked)
+        store.save_context(phone, ctx.get("last_mobile_id"), None)
 
-    return TPL_SENSOR.format(
-        nama_kapal=ship_name,
-        time=format_date_wib(sensor["recorded_at"]),
-        rpm1=rpm1,
-        rpm2=rpm2 if rpm2 != 0 else "-",
-        fuel=int(sensor["fuel_level_l"]),
-        cap=int(sensor["fuel_capacity_l"]),
-        temp_eng=format_decimal_id(sensor["engine_temp_c"], 1),
-        temp_dev=format_decimal_id(sensor["device_temp_c"], 1),
-        volt=format_decimal_id(sensor["voltage_v"], 1),
-        curr=format_decimal_id(sensor["current_a"], 1),
-    )
+    normalized = text.lower().strip(" !.?,")
+    llm_called = False
+    if normalized in GREETINGS:
+        intent, ship_name = "help", ""
+    elif normalized in MENU_NUMBERS:
+        intent, ship_name = MENU_NUMBERS[normalized], ""
+    else:
+        llm_called = True
+        try:
+            result = await classify(text, [v["name"] for v in vessels])
+        except LLMUnavailable:
+            return Outcome(messages.LLM_DOWN, "llm_unavailable", llm_called=True)
+        intent, ship_name = result["intent"], result["ship_name"]
+
+    if intent == "help":
+        return Outcome(messages.MENU, "ok", intent=intent, llm_called=llm_called)
+    if intent == "out_of_scope":
+        return Outcome(messages.OUT_OF_SCOPE, "out_of_scope", intent=intent, llm_called=llm_called)
+    if intent not in HANDLERS:
+        return Outcome(messages.UNKNOWN, "unknown", intent="unknown", llm_called=llm_called)
+
+    if ship_name:
+        vessel = geosat.match_vessel(vessels, ship_name)
+        if vessel is None:
+            # SRS-FR-07: nama dari LLM yang tidak ada di daftar kewenangan ditolak tanpa data apa pun.
+            return Outcome(messages.vessel_not_found(ship_name), "vessel_not_found", intent=intent,
+                           llm_called=llm_called)
+    elif len(vessels) == 1:
+        vessel = vessels[0]
+    elif last_vessel:
+        vessel = last_vessel
+    else:
+        store.save_context(phone, None, intent)
+        return Outcome(messages.vessel_picker(vessels), "pending_vessel_choice", intent=intent,
+                       llm_called=llm_called)
+
+    outcome = await run_intent(phone, intent, vessel)
+    outcome.llm_called = llm_called
+    return outcome
+
+
+async def run_intent(phone: str, intent: str, vessel: dict[str, Any]) -> Outcome:
+    store.save_context(phone, vessel["mobile_id"], None)
+    try:
+        reply = await HANDLERS[intent](vessel)
+        status = "ok"
+    except WeatherUnavailable:
+        reply = f"Maaf, informasi cuaca di sekitar {vessel['name']} belum dapat diambil saat ini."
+        status = "weather_unavailable"
+    except geosat.GeosatUnavailable:
+        reply = messages.GEOSAT_DOWN
+        status = "geosat_unavailable"
+    return Outcome(reply, status, intent=intent, ship_name=vessel["name"])

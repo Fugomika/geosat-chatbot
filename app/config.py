@@ -1,8 +1,4 @@
-"""Konfigurasi aplikasi GEOSAT.
-
-SRS-NFR-02: seluruh kredensial WAJIB dibaca dari environment variable.
-Tidak ada secret yang boleh di-hardcode di source code.
-"""
+"""Konfigurasi dari environment variable (SRS-NFR-02, SRS-NFR-11)."""
 from functools import lru_cache
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,28 +12,41 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    # ===== Database MySQL (SRS 6.2) =====
-    MYSQL_HOST: str = "localhost"
-    MYSQL_USER: str
-    MYSQL_PASSWORD: str
-    MYSQL_DB: str = "mygeosat"
-    MYSQL_PORT: int = 3306
+    # Basis data platform GEOSAT, akun baca-saja pada view bot_*
+    GEOSAT_DB_HOST: str = "localhost"
+    GEOSAT_DB_PORT: int = 3306
+    GEOSAT_DB_USER: str = "chatbot_ro"
+    GEOSAT_DB_PASSWORD: str
+    GEOSAT_DB_NAME: str = "mygeosat"
 
-    # ===== WhatsApp Cloud API (SRS-FR-01) =====
+    # Penyimpanan milik bot: konteks, log, batas permintaan
+    BOT_DB_PATH: str = "data/bot.sqlite3"
+
+    # WhatsApp Cloud API
     WA_TOKEN: str
     WA_PHONE_NUMBER_ID: str
     WA_VERIFY_TOKEN: str
     WA_APP_SECRET: str
-
-    # ===== Qwen API via OpenAI SDK (SRS-FR-08) =====
-    QWEN_API_KEY: str
-    QWEN_BASE_URL: str = "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-    QWEN_MODEL: str = "qwen-plus"
-
-    # ===== Parameter perilaku (bukan secret) =====
-    CONTEXT_TTL_MINUTES: int = 15  # SRS 6.2: masa berlaku konteks percakapan
-    OPEN_METEO_URL: str = "https://api.open-meteo.com/v1/forecast"
     WA_GRAPH_URL: str = "https://graph.facebook.com/v21.0"
+
+    # LLM, API kompatibel OpenAI. Bawaan: Ollama lokal.
+    LLM_BASE_URL: str = "http://ollama:11434/v1"
+    LLM_MODEL: str = "qwen2.5:3b"
+    LLM_API_KEY: str = "ollama"
+    LLM_FALLBACK_BASE_URL: str = ""
+    LLM_FALLBACK_MODEL: str = ""
+    LLM_FALLBACK_API_KEY: str = ""
+
+    OPEN_METEO_URL: str = "https://api.open-meteo.com/v1/forecast"
+    OPEN_METEO_MARINE_URL: str = "https://marine-api.open-meteo.com/v1/marine"
+
+    EXTERNAL_TIMEOUT_SECONDS: float = 8.0
+    CONTEXT_TTL_MINUTES: int = 15
+    LOG_RETENTION_DAYS: int = 30
+    RATE_LIMIT_MAX: int = 30
+    RATE_LIMIT_WINDOW_MINUTES: int = 10
+    # Sama dengan batas "online" di geotraking-platform (src/utils/vesselStatus.js)
+    STALE_POSITION_HOURS: float = 3.0
 
 
 @lru_cache
