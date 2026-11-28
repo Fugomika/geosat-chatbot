@@ -10,14 +10,16 @@ Untuk latency/load dipakai nomor dari dev/mock_bot_views.sql.
 import asyncio
 import itertools
 import json
+import re
 import sqlite3
 import statistics
 import sys
 import time
 
-from app import main, store, whatsapp
+from app import geosat, main, store, whatsapp
 from app.config import get_settings
 from app.llm_service import classify, warm_up
+from app.utils import format_date_wib
 
 SHIPS = ["KM Bahari Jaya", "KM Samudra Indah", "KM Laut Biru", "KM Nusantara"]
 
@@ -87,11 +89,8 @@ def _same_ship(got: str, want: str) -> bool:
     return bool(hit) and hit["name"] == want
 
 
-FAILED_STATUSES = {"llm_unavailable", "geosat_unavailable", "weather_unavailable", "error"}
-
-
 async def _timed_requests(pairs: list[tuple[str, str]], concurrent: bool) -> list[tuple[float, bool]]:
-    """Durasi tiap permintaan dan apakah balasannya jawaban yang diminta (bukan pesan gagal/menu cadangan)."""
+    """Durasi tiap permintaan dan apakah balasannya jawaban yang diminta (status ok, bukan pesan gagal/batas/menu)."""
     store.init()
     durations: dict[str, float] = {}
     started_at: dict[str, float] = {}
@@ -119,7 +118,7 @@ async def _timed_requests(pairs: list[tuple[str, str]], concurrent: bool) -> lis
     statuses = [row[0] for row in conn.execute(
         "SELECT status FROM request_logs WHERE created_at >= ? ORDER BY id", (started,))]
     conn.close()
-    ok = [status not in FAILED_STATUSES for status in statuses]
+    ok = [status == "ok" for status in statuses]
     return list(zip(durations.values(), ok))
 
 
@@ -130,7 +129,7 @@ def _report(name: str, results: list[tuple[float, bool]]) -> None:
     ordered = sorted(durations)
     p95 = ordered[max(0, int(round(0.95 * len(ordered))) - 1)]
     print(f"{name}: {len(durations)} permintaan, median {statistics.median(durations):.2f} s, "
-          f"p95 {p95:.2f} s, maks {max(durations):.2f} s, gagal/menu cadangan: {failed}, "
+          f"p95 {p95:.2f} s, maks {max(durations):.2f} s, tidak berhasil: {failed}, "
           f"berhasil <= 10 s: {within}/{len(durations)} ({within / len(durations):.0%}, target >= 95%)")
 
 
@@ -147,7 +146,75 @@ async def eval_load() -> None:
     _report("TC-17 bersamaan", await _timed_requests(pairs, concurrent=True))
 
 
+def _num(text: str) -> float:
+    return float(text.replace(".", "").replace(",", "."))
+
+
+def _check_position(reply: str, v: dict) -> list[str]:
+    m = re.search(r"Koordinat: (\S+), (\S+)\nKecepatan: (\S+) knot \| Haluan: (\d+)°.*\nLaporan terakhir: (.+)", reply)
+    if not m:
+        return ["format posisi tidak dikenali"]
+    errors = []
+    if float(m[1]) != round(float(v["lat"]), 5) or float(m[2]) != round(float(v["lon"]), 5):
+        errors.append(f"koordinat {m[1]}, {m[2]} != {v['lat']}, {v['lon']}")
+    if abs(_num(m[3]) - float(v["speed_knot"])) > 0.05:
+        errors.append(f"kecepatan {m[3]} != {v['speed_knot']}")
+    if int(m[4]) != round(float(v["heading"])):
+        errors.append(f"haluan {m[4]} != {v['heading']}")
+    if m[5] != format_date_wib(v["reported_at_wib"]):
+        errors.append(f"waktu {m[5]} != {v['reported_at_wib']}")
+    return errors
+
+
+def _check_sensor(reply: str, v: dict, log: dict) -> list[str]:
+    expected = {
+        r"RPM mesin 1: ([\d.]+)": log["rpm1"], r"RPM mesin 2: ([\d.]+)": log["rpm2"],
+        r"BBM: ([\d.]+) L": log["fuel_volume_l"], r"kapasitas ([\d.]+) L": v["fuel_tank_capacity_l"],
+        r"Suhu ruang mesin: ([\d.,]+)": log["ambient_temp"], r"Suhu perangkat: ([\d.,]+)": log["box_temp"],
+        r"Tegangan: ([\d.,]+) V": log["voltage_v"], r"Arus: ([\d.,]+) A": log["current_a"],
+    }
+    errors = []
+    for pattern, source in expected.items():
+        m = re.search(pattern, reply)
+        if source is None:
+            if m:
+                errors.append(f"{pattern} tampil padahal data kosong")
+        elif not m or abs(_num(m[1]) - float(source)) > 0.05:
+            errors.append(f"{pattern}: {m[1] if m else 'tidak ada'} != {source}")
+    return errors
+
+
+async def eval_data() -> None:
+    """TC-14: 20 respons dibandingkan dengan nilai mentah di basis data pada waktu yang sama."""
+    store.init()
+    replies: list[str] = []
+
+    async def record(to_phone: str, text: str) -> bool:
+        replies.append(text)
+        return True
+
+    whatsapp.send_text = record
+    phone = "6281234567890"
+    vessels = {v["name"]: v for v in geosat.list_vessels(geosat.find_member_ids(phone))}
+    plan = [("posisi", name) for name in vessels for _ in range(3)]
+    plan += [("data sensor", name) for name, v in vessels.items() if v["has_sensor"] for _ in range(4)]
+    ok = 0
+    for i, (kind, name) in enumerate(plan[:20], 1):
+        await main.handle_message({"from": phone, "id": f"tc14.{time.time()}.{i}", "type": "text",
+                                   "text": {"body": f"{kind} {name}"}}, time.monotonic())
+        reply = replies[-1]
+        v = vessels[name]
+        if kind == "posisi":
+            errors = _check_position(reply, v)
+        else:
+            errors = _check_sensor(reply, v, geosat.latest_sensor(v["mobile_id"]))
+        ok += not errors
+        print(f"{i:2d}. {kind} {name}: {'sesuai' if not errors else '; '.join(errors)}")
+    print(f"\nTC-14 kesesuaian data: {ok}/{len(plan[:20])} respons sesuai data sumber (target 100%)")
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else "intent"
     asyncio.run(warm_up())
-    asyncio.run({"intent": eval_intent, "latency": eval_latency, "load": eval_load}[mode]())
+    modes = {"intent": eval_intent, "latency": eval_latency, "load": eval_load, "data": eval_data}
+    asyncio.run(modes[mode]())
