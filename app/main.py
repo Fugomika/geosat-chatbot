@@ -86,6 +86,10 @@ async def receive_webhook(request: Request, background: BackgroundTasks) -> JSON
 
     for entry in payload.get("entry", []):
         for change in entry.get("changes", []):
+            for status in change.get("value", {}).get("statuses", []):
+                # Meta menerima permintaan kirim lebih dulu; kegagalan antar baru dilaporkan lewat status ini.
+                if status.get("status") == "failed":
+                    logger.error("Pesan gagal terkirim: %s", json.dumps(status.get("errors"), ensure_ascii=False))
             for message in change.get("value", {}).get("messages", []):
                 message_id = message.get("id")
                 if message_id and not store.mark_processed(message_id):
