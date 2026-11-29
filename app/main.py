@@ -1,16 +1,17 @@
 """Webhook WhatsApp dan alur percakapan (SRS-FR-01..25, UC-01..UC-06)."""
 import asyncio
+import hmac
 import json
 import logging
 import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional
 
 from fastapi import BackgroundTasks, FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
-from app import geosat, messages, store, whatsapp
+from app import geosat, messages, store, telegram, whatsapp
 from app.config import get_settings
 from app.intents import HANDLERS, MENU_NUMBERS
 from app.intents.weather import WeatherUnavailable
@@ -99,6 +100,58 @@ async def receive_webhook(request: Request, background: BackgroundTasks) -> JSON
     return JSONResponse({"status": "ok"})
 
 
+@app.post("/telegram/webhook")
+async def receive_telegram(request: Request, background: BackgroundTasks) -> JSONResponse:
+    """Kanal uji Telegram. Header rahasia setWebhook menggantikan tanda tangan Meta (SRS-FR-01)."""
+    received_at = time.monotonic()
+    s = get_settings()
+    if not s.TELEGRAM_BOT_TOKEN or not s.TELEGRAM_WEBHOOK_SECRET:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not hmac.compare_digest(secret, s.TELEGRAM_WEBHOOK_SECRET):
+        logger.warning("Secret webhook Telegram tidak valid")
+        return JSONResponse({"error": "invalid secret"}, status_code=401)
+    try:
+        update = await request.json()
+    except ValueError:
+        return JSONResponse({"error": "invalid json"}, status_code=400)
+
+    message = update.get("message")
+    if message and message.get("chat", {}).get("type") == "private" \
+            and store.mark_processed(f"tg.{update.get('update_id')}"):
+        background.add_task(handle_telegram, message, received_at)
+    return JSONResponse({"status": "ok"})
+
+
+async def handle_telegram(message: dict[str, Any], received_at: float) -> None:
+    chat_id = message["chat"]["id"]
+    contact = message.get("contact")
+    if contact:
+        # Hanya kontak milik pengirim sendiri; kontak orang lain yang diteruskan ditolak.
+        if contact.get("user_id") != message.get("from", {}).get("id"):
+            await telegram.send_text(chat_id, messages.TG_CONTACT_NOT_OWN, telegram.ASK_CONTACT_KEYBOARD)
+            return
+        store.link_telegram(chat_id, normalize_phone(contact.get("phone_number", "")))
+        await telegram.send_text(chat_id, messages.TG_LINKED, telegram.REMOVE_KEYBOARD)
+        message = {**message, "text": "menu"}
+
+    phone = store.telegram_phone(chat_id)
+    if not phone:
+        await telegram.send_text(chat_id, messages.TG_ASK_CONTACT, telegram.ASK_CONTACT_KEYBOARD)
+        return
+
+    text = (message.get("text") or "").strip()
+    if text.split("@")[0] in ("/start", "/menu", "/help"):
+        text = "menu"
+    converted = {"from": phone, "id": f"tg.{chat_id}.{message.get('message_id')}"}
+    converted.update({"type": "text", "text": {"body": text}} if text else {"type": "other"})
+
+    async def reply(_phone: str, body: str) -> bool:
+        return await telegram.send_text(chat_id, body)
+
+    await handle_message(converted, received_at, send=reply)
+
+
 @dataclass
 class Outcome:
     reply: str
@@ -109,7 +162,11 @@ class Outcome:
     db_called: bool = False
 
 
-async def handle_message(message: dict[str, Any], received_at: float) -> None:
+async def handle_message(
+    message: dict[str, Any],
+    received_at: float,
+    send: Optional[Callable[[str, str], Awaitable[bool]]] = None,
+) -> None:
     phone = normalize_phone(message.get("from", ""))
     if not phone:
         return
@@ -119,7 +176,7 @@ async def handle_message(message: dict[str, Any], received_at: float) -> None:
         logger.exception("Gagal memproses pesan dari %s", mask_number(phone))
         outcome = Outcome(messages.INTERNAL_ERROR, "error")
 
-    sent = await whatsapp.send_text(phone, outcome.reply)
+    sent = await (send or whatsapp.send_text)(phone, outcome.reply)
     duration_ms = int((time.monotonic() - received_at) * 1000)
     store.save_log(
         phone,

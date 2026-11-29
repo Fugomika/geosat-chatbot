@@ -1,7 +1,7 @@
 {$BOT_DOMAIN} {
 	encode gzip
 
-	@allowed path / /health /webhook
+	@allowed path / /health /webhook /telegram/webhook
 	handle @allowed {
 		reverse_proxy 127.0.0.1:8000
 	}

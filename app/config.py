@@ -29,6 +29,10 @@ class Settings(BaseSettings):
     WA_APP_SECRET: str
     WA_GRAPH_URL: str = "https://graph.facebook.com/v21.0"
 
+    # Kanal uji Telegram; kosong berarti nonaktif.
+    TELEGRAM_BOT_TOKEN: str = ""
+    TELEGRAM_WEBHOOK_SECRET: str = ""
+
     # LLM, API kompatibel OpenAI. Bawaan: Ollama lokal.
     LLM_BASE_URL: str = "http://ollama:11434/v1"
     LLM_MODEL: str = "qwen2.5:3b"

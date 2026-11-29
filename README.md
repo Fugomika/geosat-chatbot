@@ -94,3 +94,12 @@ VPS=user@host KEY=~/.ssh/key.pem ./deploy/llm-tunnel.sh
 
 Caddy hanya meneruskan `/`, `/health`, dan `/webhook`. Bila tunnel LLM putus, bot tetap membalas dengan menu
 bernomor (SRS-FR-23).
+
+## Kanal uji Telegram (sementara)
+
+Selama akun WhatsApp Business belum terverifikasi Meta, bot bisa diuji lewat Telegram tanpa mengubah logika:
+pesan Telegram diubah ke bentuk pesan WhatsApp. Client membagikan nomornya sendiri sekali (tombol "Bagikan
+nomor telepon"; kontak orang lain ditolak), lalu validasi kewenangan berjalan seperti di WhatsApp.
+
+1. Buat bot lewat @BotFather, isi `TELEGRAM_BOT_TOKEN` dan `TELEGRAM_WEBHOOK_SECRET` (acak) di `.env`.
+2. Daftarkan webhook: `curl https://api.telegram.org/bot<TOKEN>/setWebhook -d url=https://<domain>/telegram/webhook -d secret_token=<SECRET>`

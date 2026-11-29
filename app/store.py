@@ -35,6 +35,11 @@ CREATE TABLE IF NOT EXISTS rate_events (
     created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_rate_phone ON rate_events (phone, created_at);
+CREATE TABLE IF NOT EXISTS telegram_links (
+    chat_id INTEGER PRIMARY KEY,
+    phone TEXT NOT NULL,
+    linked_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS processed_messages (
     message_id TEXT PRIMARY KEY,
     created_at REAL NOT NULL
@@ -64,6 +69,21 @@ def mark_processed(message_id: str) -> bool:
             (message_id, time.time()),
         )
         return cur.rowcount == 1
+
+
+def link_telegram(chat_id: int, phone: str) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO telegram_links (chat_id, phone, linked_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(chat_id) DO UPDATE SET phone = excluded.phone, linked_at = excluded.linked_at",
+            (chat_id, phone, time.time()),
+        )
+
+
+def telegram_phone(chat_id: int) -> Optional[str]:
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT phone FROM telegram_links WHERE chat_id = ?", (chat_id,)).fetchone()
+    return row["phone"] if row else None
 
 
 def hit_rate_limit(phone: str) -> bool:

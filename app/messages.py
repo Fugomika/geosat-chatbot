@@ -36,6 +36,16 @@ LLM_DOWN = "Maaf, permintaan Anda belum dapat diproses saat ini. Silakan pilih j
 INTERNAL_ERROR = "Maaf, permintaan Anda belum dapat diproses. Silakan coba kembali beberapa saat lagi."
 
 
+TG_ASK_CONTACT = (
+    "Halo! Supaya Anda hanya melihat kapal milik Anda, bagikan nomor telepon yang terdaftar di akun "
+    "aplikasi GEOSAT dengan menekan tombol di bawah."
+)
+
+TG_CONTACT_NOT_OWN = "Mohon bagikan nomor telepon Anda sendiri melalui tombol di bawah, bukan kontak orang lain."
+
+TG_LINKED = "Nomor Anda sudah terhubung."
+
+
 def vessel_not_found(name: str) -> str:
     return f'Kapal "{name}" tidak ditemukan pada akun Anda.'
 
