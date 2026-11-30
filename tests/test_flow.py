@@ -161,6 +161,20 @@ async def test_tc10_greeting_shows_menu_without_llm(fake_geosat, fake_llm, sent)
     assert fake_llm["calls"] == 0
 
 
+async def test_list_vessels_answers_directly(fake_geosat, fake_llm, sent):
+    await send(OWNER, "Berapa kapal yg saya punya?")
+    reply = last_reply(sent)
+    assert reply.startswith("Anda memiliki 4 kapal terdaftar:\n1. KM Bahari Jaya\n")
+    assert "Mutiara Timur" not in reply
+    assert fake_llm["calls"] == 0
+
+
+async def test_list_words_with_info_question_go_to_llm(fake_geosat, fake_llm, sent):
+    fake_llm["result"] = {"intent": "sensor", "ship_name": "KM Laut Biru"}
+    await send(OWNER, "berapa bbm kapal laut biru")
+    assert fake_llm["calls"] == 1
+
+
 async def test_tc10_unclear_message(fake_geosat, fake_llm, sent):
     fake_llm["result"] = {"intent": "unknown", "ship_name": ""}
     await send(OWNER, "asdf qwerty")

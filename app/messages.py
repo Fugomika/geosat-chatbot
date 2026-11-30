@@ -52,6 +52,14 @@ def menu_with_vessels(vessels: list[dict]) -> str:
     return MENU.replace("KM Bahari Jaya", names[0]) + "\n\nKapal Anda: " + ", ".join(names) + "."
 
 
+def vessel_list(vessels: list[dict]) -> str:
+    lines = "\n".join(f"{i}. {v['name']}" for i, v in enumerate(vessels, 1))
+    return (
+        f"Anda memiliki {len(vessels)} kapal terdaftar:\n{lines}\n\n"
+        f'Tanyakan posisi, cuaca, atau sensor kapal, misalnya "posisi {vessels[0]['name']}".'
+    )
+
+
 def vessel_not_found(name: str) -> str:
     return f'Kapal "{name}" tidak ditemukan pada akun Anda.'
 

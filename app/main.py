@@ -21,6 +21,9 @@ from app.utils import mask_number, normalize_phone, verify_webhook_signature
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("geosat")
 
+LIST_WORDS = {"apa saja", "apa aja", "berapa", "daftar", "jumlah", "list"}
+INFO_WORDS = {"mana", "posisi", "lokasi", "kecepatan", "cuaca", "angin", "ombak", "gelombang", "sensor", "bbm",
+              "solar", "bahan bakar", "rpm", "suhu", "tegangan", "aki", "arus"}
 GREETINGS = {"halo", "hallo", "hai", "hi", "hello", "menu", "bantuan", "help", "mulai", "start", "p"}
 PURGE_INTERVAL_SECONDS = 6 * 3600
 
@@ -284,6 +287,10 @@ async def process_text(phone: str, text: str, vessels: list[dict[str, Any]]) -> 
     llm_called = False
     if normalized in GREETINGS:
         intent, ship_name = "help", ""
+    elif "kapal" in normalized and any(w in normalized for w in LIST_WORDS) and not any(
+        w in normalized for w in INFO_WORDS
+    ):
+        intent, ship_name = "list_vessels", ""
     elif normalized in MENU_NUMBERS:
         intent, ship_name = MENU_NUMBERS[normalized], ""
     else:
@@ -296,6 +303,8 @@ async def process_text(phone: str, text: str, vessels: list[dict[str, Any]]) -> 
 
     if intent == "help":
         return Outcome(messages.menu_with_vessels(vessels), "ok", intent=intent, llm_called=llm_called)
+    if intent == "list_vessels":
+        return Outcome(messages.vessel_list(vessels), "ok", intent=intent, llm_called=llm_called)
     if intent == "out_of_scope":
         return Outcome(messages.OUT_OF_SCOPE, "out_of_scope", intent=intent, llm_called=llm_called)
     if intent not in HANDLERS:
