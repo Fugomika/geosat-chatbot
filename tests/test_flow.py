@@ -175,6 +175,12 @@ async def test_list_words_with_info_question_go_to_llm(fake_geosat, fake_llm, se
     assert fake_llm["calls"] == 1
 
 
+async def test_ship_named_in_text_when_llm_leaves_it_empty(fake_geosat, fake_llm, sent):
+    fake_llm["result"] = {"intent": "position", "ship_name": ""}
+    await send(OWNER, "posisi laut biru")
+    assert last_reply(sent).startswith("*Posisi KM Laut Biru*")
+
+
 async def test_tc10_unclear_message(fake_geosat, fake_llm, sent):
     fake_llm["result"] = {"intent": "unknown", "ship_name": ""}
     await send(OWNER, "asdf qwerty")

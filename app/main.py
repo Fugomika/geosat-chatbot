@@ -318,6 +318,9 @@ async def process_text(phone: str, text: str, vessels: list[dict[str, Any]]) -> 
                            llm_called=llm_called)
     elif len(vessels) == 1:
         vessel = vessels[0]
+    # Qwen 3B kadang mengosongkan ship_name walau nama kapal disebut; cari di teks asli, tetap dalam daftar milik client.
+    elif picked := geosat.match_vessel(vessels, text):
+        vessel = picked
     elif last_vessel:
         vessel = last_vessel
     else:

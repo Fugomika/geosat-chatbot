@@ -89,7 +89,7 @@ def latest_sensor(mobile_id: int) -> Optional[dict[str, Any]]:
 
 def normalize_ship_name(name: str) -> str:
     n = re.sub(r"\s+", " ", (name or "").strip().lower())
-    return re.sub(r"^(km|k\.m\.|kmn|mv|m\.v\.|tb|kt|kapal)\s+", "", n).strip()
+    return re.sub(r"^(km\.?|k\.m\.|kmn|mv|m\.v\.|tb|kt|kapal)\s+", "", n).strip()
 
 
 def match_vessel(vessels: list[dict[str, Any]], text: str) -> Optional[dict[str, Any]]:
