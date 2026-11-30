@@ -7,42 +7,51 @@ Proyek Computing Project Kelompok 6 (S1 Informatika PJJ, Telkom University). Spe
 
 ```
 Client WhatsApp
-  -> Meta WhatsApp Cloud API -> POST /webhook (verifikasi X-Hub-Signature-256)
+  -> kanal masuk: WAHA (nomor bot sebagai perangkat tertaut, POST /waha/webhook, HMAC SHA-512)
+                  atau WhatsApp Cloud API (POST /webhook, X-Hub-Signature-256) setelah verifikasi Meta
   -> batas permintaan per nomor (SQLite)
-  -> cari akun + kapal dari nomor (MySQL GEOSAT, view bot_*, akun baca-saja)
-  -> LLM Qwen2.5 3B via Ollama: hanya intent + nama kapal (function calling)
+  -> cari akun + kapal dari nomor (MySQL GEOSAT, view bot_*, akun baca-saja chatbot_ro)
+  -> LLM: hanya intent + nama kapal (function calling)
+       utama Claude Haiku 5.5 (Claude API), cadangan Qwen2.5 3B via Ollama
   -> sistem cek kapal ada di daftar milik client
   -> ambil data (view bot_* / Open-Meteo) -> susun balasan dari template
-  -> Meta WhatsApp Cloud API -> Client
+  -> kanal yang sama -> Client
 ```
 
-Prinsip: otorisasi dan semua angka di balasan dikerjakan kode, bukan LLM. LLM tidak menerima nomor telepon.
+Prinsip: otorisasi dan semua angka di balasan dikerjakan kode, bukan LLM. Sapaan, nomor menu, dan pertanyaan
+daftar kapal dijawab tanpa LLM.
+
+Data yang dikirim ke LLM hanya isi pesan dan daftar nama kapal milik pengirim. Nomor telepon, posisi, dan data
+sensor tidak pernah dikirim ke LLM.
 
 | Modul | Isi |
 |---|---|
 | `app/main.py` | Webhook dan alur percakapan (UC-01, UC-02, UC-06) |
 | `app/intents/` | Satu modul per intent: `position.py` (UC-03), `weather.py` (UC-04), `sensor.py` (UC-05) |
-| `app/llm_service.py` | Klasifikasi intent, endpoint utama + cadangan |
+| `app/llm_service.py` | Klasifikasi intent: Claude (bila key diisi), lalu endpoint kompatibel OpenAI (Ollama) |
 | `app/geosat.py` | Query view `bot_accounts`, `bot_vessels`, `bot_sensor_log`; pencocokan nama kapal |
 | `app/store.py` | SQLite milik bot: konteks 15 menit, log 30 hari, batas permintaan, dedup webhook |
 | `app/messages.py` | Teks balasan tetap |
+| `app/whatsapp.py`, `app/waha.py`, `app/telegram.py` | Kanal: Cloud API, WAHA, dan kanal uji Telegram |
+| `scripts/chat.py`, `scripts/evaluate.py` | Percakapan dari terminal dan pengukuran TC-03/14/15/17 |
 | `dev/mock_bot_views.sql` | Data ilustrasi berbentuk view `bot_*` untuk pengembangan |
 
 ## Menjalankan dengan Docker
 
-Kebutuhan: Docker + Docker Compose, RAM bebas sekitar 4 GB untuk Qwen2.5 3B.
+Kebutuhan: Docker + Docker Compose. Dengan `ANTHROPIC_API_KEY` terisi, Ollama hanya cadangan; tanpa key, siapkan
+RAM bebas sekitar 4 GB untuk Qwen2.5 3B.
 
 ```bash
-cp .env.example .env            # isi nilai WhatsApp; untuk mock biarkan GEOSAT_DB_HOST=mock-db
+cp .env.example .env            # isi ANTHROPIC_API_KEY; untuk mock biarkan GEOSAT_DB_HOST=mock-db
 docker compose --profile dev up -d          # bot + ollama + MySQL mock
-docker compose exec ollama ollama pull qwen2.5:3b
+docker compose exec ollama ollama pull qwen2.5:3b   # cadangan LLM
 curl localhost:8000/health
 ```
 
 Produksi/uji dengan data GEOSAT: hapus `--profile dev`, isi `GEOSAT_DB_HOST` dengan alamat server basis data
 (lewat SSH tunnel atau Tailscale) dan kredensial `chatbot_ro`.
 
-Webhook Meta butuh URL HTTPS publik yang meneruskan ke port 8000 (reverse proxy seperti Caddy, atau
+Kanal Cloud API (setelah verifikasi bisnis Meta) butuh URL HTTPS publik yang meneruskan ke port 8000 (reverse proxy seperti Caddy, atau
 Cloudflare Tunnel). Di Meta for Developers: WhatsApp > Configuration > Callback URL `https://<domain>/webhook`,
 Verify token = `WA_VERIFY_TOKEN`, subscribe field `messages`.
 
@@ -67,9 +76,10 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/pytest -q                       # skenario TC otomatis, tanpa layanan eksternal
 .venv/bin/ruff check .
 
-# Butuh mock DB + Ollama berjalan (GEOSAT_DB_HOST=127.0.0.1, GEOSAT_DB_PORT=3317, LLM_BASE_URL=http://127.0.0.1:11434/v1)
+# Butuh mock DB (GEOSAT_DB_HOST=127.0.0.1, GEOSAT_DB_PORT=3317) dan LLM: ANTHROPIC_API_KEY atau Ollama di LLM_BASE_URL
 .venv/bin/python -m scripts.chat --phone 6281234567890 "posisi kapal" "2" "cuacanya gimana?"
 .venv/bin/python -m scripts.evaluate intent     # TC-03
+.venv/bin/python -m scripts.evaluate data       # TC-14
 .venv/bin/python -m scripts.evaluate latency    # TC-15
 .venv/bin/python -m scripts.evaluate load       # TC-17
 ```
@@ -81,20 +91,37 @@ Nomor uji pada data mock: `6281234567890` (4 kapal dari 2 akun), `6281111111111`
 
 ## Deploy di VPS kecil (dipakai untuk demo)
 
-VPS 2 GB RAM tidak cukup untuk Qwen2.5 3B, jadi LLM dijalankan di mesin lain dan dibuka ke VPS lewat reverse SSH
-tunnel (port Ollama tidak pernah terbuka ke internet):
+VPS 2 GB RAM tidak cukup untuk model lokal, jadi LLM utama memakai Claude API. Ollama (cadangan) dan basis data
+GEOSAT dijangkau dari mesin lain lewat reverse SSH tunnel, sehingga tidak ada port Ollama atau MySQL yang terbuka
+ke internet:
 
 ```bash
-# di VPS (root repo): bot + Caddy (HTTPS otomatis) + MySQL mock
+# di VPS (root repo): bot + Caddy (HTTPS otomatis) + WAHA
 echo "BOT_DOMAIN=geosat.fugomika.dev" >> .env      # opsional, ini nilai bawaan
-docker compose -f deploy/docker-compose.vps.yml --profile dev up -d --build
+docker compose -f deploy/docker-compose.vps.yml --profile waha up -d --build
+# tambahkan --profile dev untuk MySQL mock
 
-# di mesin yang menjalankan Ollama
-VPS=user@host KEY=~/.ssh/key.pem ./deploy/llm-tunnel.sh
+# di mesin yang menjangkau Ollama dan MySQL GEOSAT (mis. lewat ZeroTier)
+VPS=user@host KEY=~/.ssh/key.pem DB_TARGET=<host-mysql>:3306 ./deploy/llm-tunnel.sh
+# di VPS: Ollama di 127.0.0.1:11434, MySQL GEOSAT di 127.0.0.1:3318 (GEOSAT_DB_HOST=127.0.0.1, GEOSAT_DB_PORT=3318)
 ```
 
-Caddy hanya meneruskan `/`, `/health`, dan `/webhook`. Bila tunnel LLM putus, bot tetap membalas dengan menu
-bernomor (SRS-FR-23).
+Caddy hanya meneruskan `/`, `/health`, `/webhook`, `/telegram/webhook`, dan `/waha/webhook`. Bila semua LLM gagal,
+bot tetap membalas dengan menu bernomor (SRS-FR-23).
+
+## Kanal WhatsApp lewat WAHA
+
+Selama akun WhatsApp Business belum terverifikasi Meta, nomor bot ditautkan ke WAHA sebagai perangkat tertaut.
+Logika bot sama: pesan WAHA diubah ke bentuk pesan Cloud API. Nomor pengirim berasal dari WhatsApp (id `@lid`
+diterjemahkan ke nomor lewat API WAHA), jadi tidak ada langkah menautkan nomor.
+
+1. Buat `deploy/waha.env` (tidak masuk git, `chmod 600`):
+   `WAHA_API_KEY=sha512:<hash key>`, `WHATSAPP_HOOK_HMAC_KEY=<acak>`, `WAHA_DASHBOARD_USERNAME`,
+   `WAHA_DASHBOARD_PASSWORD`, `WHATSAPP_SWAGGER_ENABLED=False`.
+2. Di `.env` bot: `WAHA_URL=http://127.0.0.1:3000`, `WAHA_API_KEY=<key asli>`, `WAHA_WEBHOOK_HMAC_KEY=<sama dengan
+   WHATSAPP_HOOK_HMAC_KEY>`.
+3. Jalankan dengan `--profile waha`, mulai sesi `default`, lalu pindai QR dari WhatsApp nomor bot
+   (Perangkat tertaut > Tautkan perangkat). Port 3000 hanya terbuka di 127.0.0.1.
 
 ## Kanal uji Telegram (sementara)
 
