@@ -75,7 +75,8 @@ async def eval_intent() -> None:
                           "got": [got["intent"], got["ship_name"]], "s": round(durations[-1], 2)},
                          ensure_ascii=False))
     s = get_settings()
-    print(f"\nModel: {s.LLM_MODEL} @ {s.LLM_BASE_URL}")
+    model = f"{s.ANTHROPIC_MODEL} (Claude API)" if s.ANTHROPIC_API_KEY else f"{s.LLM_MODEL} @ {s.LLM_BASE_URL}"
+    print(f"\nModel: {model}")
     print(f"Akurasi: {correct}/{len(CASES)} = {correct / len(CASES):.0%} (target >= 90%)")
     print(f"Waktu LLM: median {statistics.median(durations):.2f} s, maks {max(durations):.2f} s")
 
