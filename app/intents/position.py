@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from app.config import get_settings
-from app.utils import WIB, compass_id, format_coord, format_date_wib, format_number_id, to_wib
+from app.utils import WIB, compass_id, format_age, format_coord, format_date_wib, format_number_id, to_wib
 
 
 async def build_reply(vessel: dict[str, Any]) -> str:
@@ -24,7 +24,8 @@ async def build_reply(vessel: dict[str, Any]) -> str:
         f"Peta: https://maps.google.com/?q={lat},{lon}",
     ]
     if is_stale(vessel["reported_at_wib"]):
-        lines.append("Catatan: laporan posisi terakhir sudah lama, data mungkin tidak terkini.")
+        lines.append(f"Catatan: laporan terakhir diterima {format_age(vessel['reported_at_wib'])}, "
+                     "posisi saat ini bisa berbeda.")
     return "\n".join(lines)
 
 

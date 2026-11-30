@@ -1,7 +1,7 @@
 """Teks balasan tetap (SRS 3.1, UC-01, UC-06)."""
 
 MENU = (
-    "Halo! Saya dapat membantu informasi kapal Anda:\n"
+    "Saya dapat membantu informasi kapal Anda:\n"
     "1. Posisi kapal\n"
     "2. Cuaca di sekitar kapal\n"
     "3. Data sensor kapal\n"
@@ -20,6 +20,11 @@ NOT_TEXT = "Maaf, saat ini hanya pesan teks yang didukung.\n\n" + MENU
 UNREGISTERED = (
     "Maaf, nomor WhatsApp Anda belum terdaftar pada akun aplikasi GEOSAT. "
     "Silakan hubungi tim GEOSAT untuk mendaftarkan nomor Anda."
+)
+
+NO_SENSOR_VESSELS = (
+    "Belum ada kapal Anda yang perangkatnya mengirimkan data sensor. "
+    "Anda tetap dapat menanyakan posisi atau cuaca di sekitar kapal."
 )
 
 NO_VESSELS = "Belum ada kapal yang terhubung dengan akun Anda. Silakan hubungi tim GEOSAT."
@@ -46,10 +51,11 @@ TG_CONTACT_NOT_OWN = "Mohon bagikan nomor telepon Anda sendiri melalui tombol di
 TG_LINKED = "Nomor Anda sudah terhubung."
 
 
-def menu_with_vessels(vessels: list[dict]) -> str:
+def menu_with_vessels(vessels: list[dict], greeting: bool = False) -> str:
     """Menu + daftar kapal client, supaya contoh di menu memakai nama kapal miliknya sendiri."""
     names = [v["name"] for v in vessels]
-    return MENU.replace("KM Bahari Jaya", names[0]) + "\n\nKapal Anda: " + ", ".join(names) + "."
+    menu = MENU.replace("KM Bahari Jaya", names[0]) + "\n\nKapal Anda: " + ", ".join(names) + "."
+    return "Halo! " + menu if greeting else menu
 
 
 def vessel_list(vessels: list[dict]) -> str:

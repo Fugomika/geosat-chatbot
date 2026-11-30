@@ -39,7 +39,11 @@ class Settings(BaseSettings):
     WAHA_SESSION: str = "default"
     WAHA_WEBHOOK_HMAC_KEY: str = ""
 
-    # LLM, API kompatibel OpenAI. Bawaan: Ollama lokal.
+    # LLM utama: Claude Haiku bila key diisi; kosong berarti langsung memakai endpoint di bawah.
+    ANTHROPIC_API_KEY: str = ""
+    ANTHROPIC_MODEL: str = "claude-haiku-5-5"
+
+    # LLM kompatibel OpenAI (Ollama lokal): utama bila tanpa Claude, cadangan bila Claude dipakai.
     LLM_BASE_URL: str = "http://ollama:11434/v1"
     LLM_MODEL: str = "qwen2.5:3b"
     LLM_API_KEY: str = "ollama"

@@ -57,6 +57,7 @@ Semua lewat environment variable (lihat `.env.example`). Nilai bawaan mengikuti 
 | `LOG_RETENTION_DAYS` | 30 | SRS-NFR-08 |
 | `RATE_LIMIT_MAX` / `RATE_LIMIT_WINDOW_MINUTES` | 30 / 10 | SRS-FR-25 |
 | `STALE_POSITION_HOURS` | 3 | SRS-FR-13, sama dengan status "online" geotraking |
+| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | kosong / `claude-haiku-5-5` | LLM utama bila key diisi; Ollama (`LLM_*`) menjadi cadangan |
 | `LLM_FALLBACK_*` | kosong | Opsional, dipakai bila Ollama gagal |
 
 ## Pengujian

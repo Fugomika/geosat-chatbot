@@ -13,7 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
 from app import geosat, messages, store, telegram, waha, whatsapp
 from app.config import get_settings
-from app.intents import HANDLERS, MENU_NUMBERS
+from app.intents import HANDLERS, MENU_NUMBERS, sensor
 from app.intents.weather import WeatherUnavailable
 from app.llm_service import LLMUnavailable, classify, warm_up
 from app.utils import mask_number, normalize_phone, verify_webhook_signature
@@ -273,14 +273,15 @@ async def process_text(phone: str, text: str, vessels: list[dict[str, Any]]) -> 
     # UC-02: client sedang memilih kapal untuk permintaan yang tertunda.
     pending = ctx.get("pending_intent")
     if pending:
+        choices = candidates(pending, vessels)
         if text.isdigit():
             idx = int(text)
-            if 1 <= idx <= len(vessels):
-                return await run_intent(phone, pending, vessels[idx - 1])
-            return Outcome(messages.vessel_picker(vessels), "pending_vessel_choice", intent=pending)
-        picked = geosat.match_vessel(vessels, text)
+            if 1 <= idx <= len(choices):
+                return await run_intent(phone, pending, choices[idx - 1], text)
+            return Outcome(messages.vessel_picker(choices), "pending_vessel_choice", intent=pending)
+        picked = geosat.match_vessel(choices, text)
         if picked:
-            return await run_intent(phone, pending, picked)
+            return await run_intent(phone, pending, picked, text)
         store.save_context(phone, ctx.get("last_mobile_id"), None)
 
     normalized = text.lower().strip(" !.?,")
@@ -302,7 +303,8 @@ async def process_text(phone: str, text: str, vessels: list[dict[str, Any]]) -> 
         intent, ship_name = result["intent"], result["ship_name"]
 
     if intent == "help":
-        return Outcome(messages.menu_with_vessels(vessels), "ok", intent=intent, llm_called=llm_called)
+        greeting = normalized in GREETINGS or normalized.split(" ")[0] in GREETINGS
+        return Outcome(messages.menu_with_vessels(vessels, greeting), "ok", intent=intent, llm_called=llm_called)
     if intent == "list_vessels":
         return Outcome(messages.vessel_list(vessels), "ok", intent=intent, llm_called=llm_called)
     if intent == "out_of_scope":
@@ -316,27 +318,38 @@ async def process_text(phone: str, text: str, vessels: list[dict[str, Any]]) -> 
             # SRS-FR-07: nama dari LLM yang tidak ada di daftar kewenangan ditolak tanpa data apa pun.
             return Outcome(messages.vessel_not_found(ship_name), "vessel_not_found", intent=intent,
                            llm_called=llm_called)
-    elif len(vessels) == 1:
-        vessel = vessels[0]
-    # Qwen 3B kadang mengosongkan ship_name walau nama kapal disebut; cari di teks asli, tetap dalam daftar milik client.
+    # LLM kadang mengosongkan ship_name walau nama kapal disebut; cari di teks asli, tetap dalam daftar milik client.
     elif picked := geosat.match_vessel(vessels, text):
         vessel = picked
-    elif last_vessel:
-        vessel = last_vessel
     else:
-        store.save_context(phone, None, intent)
-        return Outcome(messages.vessel_picker(vessels), "pending_vessel_choice", intent=intent,
-                       llm_called=llm_called)
+        choices = candidates(intent, vessels)
+        if len(choices) == 1:
+            vessel = choices[0]
+        elif last_vessel in choices:
+            vessel = last_vessel
+        elif not choices:
+            return Outcome(messages.NO_SENSOR_VESSELS, "ok", intent=intent, llm_called=llm_called)
+        else:
+            store.save_context(phone, ctx.get("last_mobile_id"), intent)
+            return Outcome(messages.vessel_picker(choices), "pending_vessel_choice", intent=intent,
+                           llm_called=llm_called)
 
-    outcome = await run_intent(phone, intent, vessel)
+    outcome = await run_intent(phone, intent, vessel, text)
     outcome.llm_called = llm_called
     return outcome
 
 
-async def run_intent(phone: str, intent: str, vessel: dict[str, Any]) -> Outcome:
+def candidates(intent: str, vessels: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Pilihan kapal untuk sensor hanya kapal yang perangkatnya mengirim sensor; yang lain pasti "tidak tersedia"."""
+    if intent == "sensor":
+        return [v for v in vessels if v.get("has_sensor")]
+    return vessels
+
+
+async def run_intent(phone: str, intent: str, vessel: dict[str, Any], question: str = "") -> Outcome:
     store.save_context(phone, vessel["mobile_id"], None)
     try:
-        reply = await HANDLERS[intent](vessel)
+        reply = await (sensor.build_reply(vessel, question) if intent == "sensor" else HANDLERS[intent](vessel))
         status = "ok"
     except WeatherUnavailable:
         reply = f"Maaf, informasi cuaca di sekitar {vessel['name']} belum dapat diambil saat ini."

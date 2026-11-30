@@ -28,6 +28,15 @@ def format_date_wib(dt: datetime) -> str:
     return f"{d.day:02d} {MONTHS_ID[d.month - 1]} {d.year} {d.hour:02d}:{d.minute:02d} WIB"
 
 
+def format_age(dt: datetime) -> str:
+    minutes = max(0, int((datetime.now(WIB) - to_wib(dt)).total_seconds() // 60))
+    if minutes < 60:
+        return f"{minutes} menit lalu"
+    if minutes < 48 * 60:
+        return f"{minutes // 60} jam lalu"
+    return f"{minutes // (24 * 60)} hari lalu"
+
+
 def format_number_id(value: Number, digits: int = 0) -> str:
     """1250 -> '1.250', 12.6 -> '12,6' (pemisah ribuan titik, desimal koma)."""
     q = Decimal(str(value)).quantize(Decimal(1).scaleb(-digits), rounding=ROUND_HALF_UP)

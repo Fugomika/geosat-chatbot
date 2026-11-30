@@ -87,6 +87,14 @@ def latest_sensor(mobile_id: int) -> Optional[dict[str, Any]]:
     return rows[0] if rows else None
 
 
+GENERIC_WORDS = {"kapal", "km", "kmn", "mv", "tb", "kt", "data", "posisi", "lokasi", "cuaca", "sensor", "bbm", "di",
+                 "mana", "yang", "saya", "berapa", "cek", "info"}
+
+
+def _distinctive_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"\w+", text) if len(w) >= 3} - GENERIC_WORDS
+
+
 def normalize_ship_name(name: str) -> str:
     n = re.sub(r"\s+", " ", (name or "").strip().lower())
     return re.sub(r"^(km\.?|k\.m\.|kmn|mv|m\.v\.|tb|kt|kapal)\s+", "", n).strip()
@@ -113,4 +121,9 @@ def match_vessel(vessels: list[dict[str, Any]], text: str) -> Optional[dict[str,
         return full[0]
     if not full and len(partial) == 1:
         return partial[0]
-    return None
+    if full or partial:
+        return None
+    # Nama disebut sebagian ("sensor orbit" untuk ORBIT PROTOTYPE): cukup satu kata khas yang cocok, asal tidak ambigu.
+    words = _distinctive_words(target)
+    by_word = [v for v in vessels if words & _distinctive_words(normalize_ship_name(v["name"]))]
+    return by_word[0] if len(by_word) == 1 else None

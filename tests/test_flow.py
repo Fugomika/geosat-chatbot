@@ -102,7 +102,7 @@ async def test_vessels_from_all_accounts_are_merged(fake_geosat, fake_llm, sent)
     await send(OWNER, "posisi nusantara")
     reply = last_reply(sent)
     assert reply.startswith("*Posisi KM Nusantara*")
-    assert "data mungkin tidak terkini" in reply
+    assert "diterima 2 hari lalu, posisi saat ini bisa berbeda" in reply
 
 
 async def test_tc05_weather_without_wave(fake_geosat, fake_llm, fake_weather, sent):
@@ -119,7 +119,7 @@ async def test_tc06_sensor_only_shows_values(fake_geosat, fake_llm, sent):
     await send(OWNER, "data sensor Bahari Jaya")
     assert last_reply(sent).split("\n")[2:] == [
         "RPM mesin 1: 1.250 | RPM mesin 2: 1.240",
-        "BBM: 820 L dari kapasitas 1.500 L",
+        "BBM: 820 L dari kapasitas 1.500 L (sekitar 55%)",
         "Suhu ruang mesin: 41 °C | Suhu perangkat: 38 °C",
         "Tegangan: 12,6 V (sumber eksternal) | Arus: 1,2 A",
     ]
@@ -179,6 +179,38 @@ async def test_ship_named_in_text_when_llm_leaves_it_empty(fake_geosat, fake_llm
     fake_llm["result"] = {"intent": "position", "ship_name": ""}
     await send(OWNER, "posisi laut biru")
     assert last_reply(sent).startswith("*Posisi KM Laut Biru*")
+
+
+async def test_sensor_question_puts_asked_value_first(fake_geosat, fake_llm, sent):
+    fake_llm["result"] = {"intent": "sensor", "ship_name": "Bahari Jaya"}
+    await send(OWNER, "berapa bbm bahari jaya")
+    lines = last_reply(sent).split("\n")
+    assert lines[0] == "*BBM: 820 L dari kapasitas 1.500 L (sekitar 55%)* pada KM Bahari Jaya"
+    assert "Data sensor lainnya:" in lines and "RPM mesin 1: 1.250 | RPM mesin 2: 1.240" in lines
+
+
+async def test_sensor_picker_lists_only_vessels_with_sensor(fake_geosat, fake_llm, sent):
+    fake_llm["result"] = {"intent": "sensor", "ship_name": ""}
+    await send(OWNER, "data sensor")
+    reply = last_reply(sent)
+    assert "1. KM Bahari Jaya\n2. KM Samudra Indah\n" in reply
+    assert "Laut Biru" not in reply and "Nusantara" not in reply
+    await send(OWNER, "2")
+    assert last_reply(sent).startswith("*Data sensor KM Samudra Indah*")
+
+
+async def test_ship_named_by_one_distinctive_word(fake_geosat, fake_llm, sent):
+    fake_llm["result"] = {"intent": "position", "ship_name": ""}
+    await send(OWNER, "posisi samudra")
+    assert last_reply(sent).startswith("*Posisi KM Samudra Indah*")
+
+
+async def test_greeting_only_when_client_greets(fake_geosat, fake_llm, sent):
+    fake_llm["result"] = {"intent": "help", "ship_name": ""}
+    await send(OWNER, "apa saja yang bisa ditanyakan")
+    assert last_reply(sent).startswith("Saya dapat membantu")
+    await send(OWNER, "halo")
+    assert last_reply(sent).startswith("Halo! Saya dapat membantu")
 
 
 async def test_tc10_unclear_message(fake_geosat, fake_llm, sent):
