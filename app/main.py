@@ -11,7 +11,7 @@ from typing import Any, Awaitable, Callable, Optional
 from fastapi import BackgroundTasks, FastAPI, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse
 
-from app import geosat, messages, store, telegram, whatsapp
+from app import geosat, messages, store, telegram, waha, whatsapp
 from app.config import get_settings
 from app.intents import HANDLERS, MENU_NUMBERS
 from app.intents.weather import WeatherUnavailable
@@ -148,6 +148,54 @@ async def handle_telegram(message: dict[str, Any], received_at: float) -> None:
 
     async def reply(_phone: str, body: str) -> bool:
         return await telegram.send_text(chat_id, body)
+
+    await handle_message(converted, received_at, send=reply)
+
+
+@app.post("/waha/webhook")
+async def receive_waha(request: Request, background: BackgroundTasks) -> JSONResponse:
+    """Kanal demo WAHA. HMAC SHA-512 atas body mentah menggantikan tanda tangan Meta (SRS-FR-01)."""
+    received_at = time.monotonic()
+    if not waha.enabled():
+        return JSONResponse({"error": "not found"}, status_code=404)
+    body = await request.body()
+    if not waha.verify_hmac(body, request.headers.get("X-Webhook-Hmac")):
+        logger.warning("HMAC webhook WAHA tidak valid")
+        return JSONResponse({"error": "invalid signature"}, status_code=401)
+    try:
+        event = json.loads(body)
+    except ValueError:
+        return JSONResponse({"error": "invalid json"}, status_code=400)
+
+    payload = event.get("payload") or {}
+    chat_id = payload.get("from") or ""
+    # Hanya chat pribadi dari orang lain; grup, status, dan kanal diabaikan.
+    if event.get("event") == "message" and not payload.get("fromMe") \
+            and chat_id.endswith(("@c.us", "@lid")) \
+            and store.mark_processed(f"waha.{payload.get('id')}"):
+        background.add_task(handle_waha, payload, received_at)
+    return JSONResponse({"status": "ok"})
+
+
+async def handle_waha(payload: dict[str, Any], received_at: float) -> None:
+    chat_id = payload["from"]
+    if chat_id.endswith("@lid"):
+        phone = await waha.phone_for_lid(chat_id)
+        if not phone:
+            logger.warning("Nomor untuk id WhatsApp %s tidak ditemukan", chat_id[-8:])
+            await waha.send_text(chat_id, messages.UNREGISTERED)
+            return
+    else:
+        phone = chat_id.split("@")[0]
+
+    text = (payload.get("body") or "").strip()
+    converted = {"from": phone, "id": f"waha.{payload.get('id')}"}
+    converted.update(
+        {"type": "text", "text": {"body": text}} if text and not payload.get("hasMedia") else {"type": "other"}
+    )
+
+    async def reply(_phone: str, body: str) -> bool:
+        return await waha.send_text(chat_id, body)
 
     await handle_message(converted, received_at, send=reply)
 

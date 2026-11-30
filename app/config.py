@@ -33,6 +33,12 @@ class Settings(BaseSettings):
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_WEBHOOK_SECRET: str = ""
 
+    # Kanal demo WhatsApp lewat WAHA; kosong berarti nonaktif.
+    WAHA_URL: str = ""
+    WAHA_API_KEY: str = ""
+    WAHA_SESSION: str = "default"
+    WAHA_WEBHOOK_HMAC_KEY: str = ""
+
     # LLM, API kompatibel OpenAI. Bawaan: Ollama lokal.
     LLM_BASE_URL: str = "http://ollama:11434/v1"
     LLM_MODEL: str = "qwen2.5:3b"

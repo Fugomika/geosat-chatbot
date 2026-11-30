@@ -11,7 +11,7 @@ MENU = (
 UNKNOWN = "Maaf, saya belum memahami maksud pesan Anda.\n\n" + MENU
 
 OUT_OF_SCOPE = (
-    "Maaf, layanan tersebut belum tersedia melalui WhatsApp. "
+    "Maaf, layanan tersebut belum tersedia melalui chatbot ini. "
     "Silakan hubungi tim GEOSAT untuk informasi lebih lanjut."
 )
 

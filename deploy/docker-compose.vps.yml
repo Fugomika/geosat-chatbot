@@ -25,6 +25,27 @@ services:
       - caddy-config:/config
     restart: unless-stopped
 
+  # Kanal demo WhatsApp (nomor biasa sebagai perangkat tertaut). API hanya di 127.0.0.1;
+  # webhook ke bot lewat domain publik supaya tidak perlu membuka port bot ke jaringan Docker.
+  waha:
+    profiles: ["waha"]
+    image: devlikeapro/waha:gows-2026.10.1
+    env_file: ./waha.env
+    environment:
+      WHATSAPP_DEFAULT_ENGINE: GOWS
+      WHATSAPP_RESTART_ALL_SESSIONS: "True"
+      WHATSAPP_HOOK_URL: https://${BOT_DOMAIN:-geosat.fugomika.dev}/waha/webhook
+      WHATSAPP_HOOK_EVENTS: message
+      WAHA_PRESENCE_AUTO_ONLINE: "False"
+      WAHA_PRINT_QR: "False"
+      TZ: Asia/Jakarta
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - waha-sessions:/app/.sessions
+    mem_limit: 512m
+    restart: unless-stopped
+
   mock-db:
     profiles: ["dev"]
     image: mysql:8.0
@@ -45,6 +66,7 @@ secrets:
     file: ./mysql_root_password.txt
 
 volumes:
+  waha-sessions:
   bot-data:
   caddy-data:
   caddy-config:
