@@ -11,8 +11,10 @@ MENU = (
 UNKNOWN = "Maaf, saya belum memahami maksud pesan Anda.\n\n" + MENU
 
 OUT_OF_SCOPE = (
-    "Maaf, layanan tersebut belum tersedia melalui chatbot ini. "
-    "Silakan hubungi tim GEOSAT untuk informasi lebih lanjut."
+    "Maaf, chatbot ini khusus untuk informasi posisi, cuaca, dan data sensor kapal Anda.\n\n"
+    "GEOSAT (PT Geomatika Satelit Indonesia) menyediakan layanan pemantauan kapal berbasis satelit.\n"
+    "Portal pemantauan kapal: https://geotraking.com\n"
+    "Informasi produk, pembelian, dan bantuan lain: https://geosat.co.id"
 )
 
 NOT_TEXT = "Maaf, saat ini hanya pesan teks yang didukung.\n\n" + MENU
