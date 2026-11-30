@@ -91,9 +91,9 @@ Nomor uji pada data mock: `6281234567890` (4 kapal dari 2 akun), `6281111111111`
 
 ## Deploy di VPS kecil (dipakai untuk demo)
 
-VPS 2 GB RAM tidak cukup untuk model lokal, jadi LLM utama memakai Claude API. Ollama (cadangan) dan basis data
-GEOSAT dijangkau dari mesin lain lewat reverse SSH tunnel, sehingga tidak ada port Ollama atau MySQL yang terbuka
-ke internet:
+VPS 2 GB RAM tidak cukup untuk model lokal, jadi LLM utama memakai Claude API. Basis data GEOSAT dijangkau
+langsung lewat ZeroTier: VPS menjadi anggota jaringan ZeroTier yang sama dengan server basis data, dan akun
+`chatbot_ro` hanya diizinkan dari IP ZeroTier VPS. Tidak ada port MySQL yang terbuka ke internet.
 
 ```bash
 # di VPS (root repo): bot + Caddy (HTTPS otomatis) + WAHA
@@ -101,9 +101,17 @@ echo "BOT_DOMAIN=geosat.fugomika.dev" >> .env      # opsional, ini nilai bawaan
 docker compose -f deploy/docker-compose.vps.yml --profile waha up -d --build
 # tambahkan --profile dev untuk MySQL mock
 
-# di mesin yang menjangkau Ollama dan MySQL GEOSAT (mis. lewat ZeroTier)
+# VPS bergabung ke jaringan ZeroTier (lalu setujui di ZeroTier Central)
+sudo zerotier-cli join <network-id>
+# .env: GEOSAT_DB_HOST=<IP ZeroTier server MySQL>, GEOSAT_DB_PORT=3306
+```
+
+Alternatif bila VPS tidak bisa bergabung ke ZeroTier: mesin lain yang menjangkau MySQL (dan Ollama cadangan) membuka
+reverse SSH tunnel ke VPS. Kekurangannya, bot ikut mati bila mesin itu mati.
+
+```bash
 VPS=user@host KEY=~/.ssh/key.pem DB_TARGET=<host-mysql>:3306 ./deploy/llm-tunnel.sh
-# di VPS: Ollama di 127.0.0.1:11434, MySQL GEOSAT di 127.0.0.1:3318 (GEOSAT_DB_HOST=127.0.0.1, GEOSAT_DB_PORT=3318)
+# di VPS: Ollama di 127.0.0.1:11434, MySQL di 127.0.0.1:3318 (GEOSAT_DB_HOST=127.0.0.1, GEOSAT_DB_PORT=3318)
 ```
 
 Caddy hanya meneruskan `/`, `/health`, `/webhook`, `/telegram/webhook`, dan `/waha/webhook`. Bila semua LLM gagal,
