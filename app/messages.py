@@ -14,7 +14,7 @@ OUT_OF_SCOPE = (
     "Maaf, chatbot ini khusus untuk informasi posisi, cuaca, dan data sensor kapal Anda.\n\n"
     "GEOSAT (PT Geomatika Satelit Indonesia) menyediakan layanan pemantauan kapal berbasis satelit.\n"
     "Portal pemantauan kapal: https://geotraking.com\n"
-    "Informasi produk, pembelian, dan bantuan lain: https://geosat.co.id"
+    "Informasi produk, pembelian, dan kontak tim GEOSAT: https://linktr.ee/geosat"
 )
 
 NOT_TEXT = "Maaf, saat ini hanya pesan teks yang didukung.\n\n" + MENU
