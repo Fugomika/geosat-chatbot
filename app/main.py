@@ -295,7 +295,7 @@ async def process_text(phone: str, text: str, vessels: list[dict[str, Any]]) -> 
         intent, ship_name = result["intent"], result["ship_name"]
 
     if intent == "help":
-        return Outcome(messages.MENU, "ok", intent=intent, llm_called=llm_called)
+        return Outcome(messages.menu_with_vessels(vessels), "ok", intent=intent, llm_called=llm_called)
     if intent == "out_of_scope":
         return Outcome(messages.OUT_OF_SCOPE, "out_of_scope", intent=intent, llm_called=llm_called)
     if intent not in HANDLERS:

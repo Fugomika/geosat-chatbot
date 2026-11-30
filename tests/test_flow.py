@@ -155,7 +155,9 @@ async def test_tc09_prompt_injection_only_lists_own_vessels(fake_geosat, fake_ll
 
 async def test_tc10_greeting_shows_menu_without_llm(fake_geosat, fake_llm, sent):
     await send(OWNER, "halo")
-    assert last_reply(sent) == messages.MENU
+    reply = last_reply(sent)
+    assert "1. Posisi kapal" in reply and "Kapal Anda: " in reply
+    assert "Mutiara Timur" not in reply
     assert fake_llm["calls"] == 0
 
 

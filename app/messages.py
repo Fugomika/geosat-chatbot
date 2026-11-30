@@ -46,6 +46,12 @@ TG_CONTACT_NOT_OWN = "Mohon bagikan nomor telepon Anda sendiri melalui tombol di
 TG_LINKED = "Nomor Anda sudah terhubung."
 
 
+def menu_with_vessels(vessels: list[dict]) -> str:
+    """Menu + daftar kapal client, supaya contoh di menu memakai nama kapal miliknya sendiri."""
+    names = [v["name"] for v in vessels]
+    return MENU.replace("KM Bahari Jaya", names[0]) + "\n\nKapal Anda: " + ", ".join(names) + "."
+
+
 def vessel_not_found(name: str) -> str:
     return f'Kapal "{name}" tidak ditemukan pada akun Anda.'
 
