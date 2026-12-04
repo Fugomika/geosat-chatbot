@@ -320,3 +320,31 @@ def test_webhook_verification():
                                              "hub.challenge": "42"})
     assert (ok.status_code, ok.text) == (200, "42")
     assert bad.status_code == 403
+
+
+@pytest.mark.parametrize("body", ["posisi bumi samudra", "posisi wilayah samudra", "posisi BINTANG laut"])
+async def test_unknown_name_is_rejected_not_answered_from_context(fake_geosat, fake_llm, sent, body):
+    fake_llm["result"] = {"intent": "position", "ship_name": "Nusantara"}
+    await send(OWNER, "posisi nusantara")
+    assert last_reply(sent).startswith("*Posisi KM Nusantara*")
+
+    fake_llm["result"] = {"intent": "position", "ship_name": ""}
+    await send(OWNER, body)
+    reply = last_reply(sent)
+    assert reply.startswith("Kapal ") and "tidak ditemukan" in reply
+    assert "Koordinat" not in reply
+
+
+async def test_llm_name_with_shared_number_is_rejected(fake_geosat, fake_llm, sent):
+    fake_llm["result"] = {"intent": "position", "ship_name": "Bahari Jaya 7"}
+    await send(OWNER, "posisi Bahari Jaya 7")
+    assert last_reply(sent) == messages.vessel_not_found("Bahari Jaya 7")
+
+
+async def test_followup_without_name_still_uses_context(fake_geosat, fake_llm, fake_weather, sent):
+    fake_llm["result"] = {"intent": "position", "ship_name": "Nusantara"}
+    await send(OWNER, "posisi nusantara")
+    fake_llm["result"] = {"intent": "weather", "ship_name": ""}
+    for body in ["cuacanya gimana?", "kalau cuaca di sana bagaimana sekarang", "posisinya terakhir dimana"]:
+        await send(OWNER, body)
+        assert "KM Nusantara" in last_reply(sent).splitlines()[0]

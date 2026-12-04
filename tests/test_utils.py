@@ -66,3 +66,13 @@ def test_llm_ship_name_must_appear_in_message():
     assert _mentioned("Laut Biru", "BBM KM LAUT BIRU berapa?")
     assert not _mentioned("KM Bahari Jaya", "lokasi kapal dong")
     assert not _mentioned("KM Laut Biru", "kondisi laut di sekitar kapal")
+
+
+def test_match_vessel_needs_every_named_word():
+    vessels = [{"name": "BG LUD 330 12"}, {"name": "KM. BINTANG ASIA"}, {"name": "ORBIT PROTOTYPE"}]
+    assert match_vessel(vessels, "BG MAD 330 2") is None
+    assert match_vessel(vessels, "bumi orbit") is None
+    assert match_vessel(vessels, "bintang orbit") is None
+    assert match_vessel(vessels, "orbit")["name"] == "ORBIT PROTOTYPE"
+    assert match_vessel(vessels, "lud 330")["name"] == "BG LUD 330 12"
+    assert match_vessel(vessels, "bintang")["name"] == "KM. BINTANG ASIA"

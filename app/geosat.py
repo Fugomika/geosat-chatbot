@@ -87,12 +87,32 @@ def latest_sensor(mobile_id: int) -> Optional[dict[str, Any]]:
     return rows[0] if rows else None
 
 
-GENERIC_WORDS = {"kapal", "km", "kmn", "mv", "tb", "kt", "data", "posisi", "lokasi", "cuaca", "sensor", "bbm", "di",
-                 "mana", "yang", "saya", "berapa", "cek", "info"}
+GENERIC_WORDS = {
+    "kapal", "kapalnya", "km", "kmn", "mv", "tb", "kt", "data", "info", "cek", "lihat", "tolong", "mohon", "dong",
+    "posisi", "lokasi", "dimana", "mana", "di", "cuaca", "angin", "ombak", "gelombang", "kecepatan", "haluan",
+    "sensor", "bbm", "solar", "bahan", "bakar", "tangki", "isi", "sisa", "level", "liter", "persen", "rpm", "mesin",
+    "suhu", "tegangan", "aki", "arus", "berapa", "bagaimana", "gimana", "kondisi", "keadaan", "kabar", "sekarang",
+    "saat", "ini", "itu", "tadi", "terakhir", "terkini", "update", "terbaru", "yang", "saya", "aku", "kami", "kita",
+    "sana", "sini", "tersebut", "ada", "apa", "dan", "atau", "juga", "lagi", "sih", "nih", "ya", "pak", "bu", "kak",
+    "min", "admin", "kalau", "kalo", "gmn", "bisa", "minta", "tahu", "tau", "mau",
+}
 
 
-def _distinctive_words(text: str) -> set[str]:
-    return {w for w in re.findall(r"\w+", text) if len(w) >= 3} - GENERIC_WORDS
+def _distinctive_words(text: str) -> list[str]:
+    """Kata yang bisa menjadi bagian nama kapal. Angka selalu ikut (330 lain dengan 33), akhiran -nya dibuang."""
+    words = []
+    for w in re.findall(r"\w+", text.lower()):
+        if len(w) > 5 and w.endswith("nya"):
+            w = w[:-3]
+        if (len(w) >= 3 or w.isdigit()) and w not in GENERIC_WORDS and w not in words:
+            words.append(w)
+    return words
+
+
+def unmatched_name(text: str) -> str:
+    """Kata di luar kosakata pertanyaan yang tidak cocok dengan kapal mana pun, misalnya "laut" pada "posisi laut"."""
+    words = _distinctive_words(normalize_ship_name(text))
+    return " ".join(words) if any(not w.isdigit() for w in words) else ""
 
 
 def normalize_ship_name(name: str) -> str:
@@ -115,7 +135,8 @@ def match_vessel(vessels: list[dict[str, Any]], text: str) -> Optional[dict[str,
             continue
         if name == target:
             full.append(vessel)
-        elif re.search(rf"\b{re.escape(name)}\b", target) or re.search(rf"\b{re.escape(target)}\b", name):
+        # "bahari jaya 7" bukan KM Bahari Jaya: nama yang diikuti angka adalah kapal lain.
+        elif re.search(rf"\b{re.escape(name)}\b(?!\s*\d)", target) or re.search(rf"\b{re.escape(target)}\b", name):
             partial.append(vessel)
     if len(full) == 1:
         return full[0]
@@ -123,7 +144,10 @@ def match_vessel(vessels: list[dict[str, Any]], text: str) -> Optional[dict[str,
         return partial[0]
     if full or partial:
         return None
-    # Nama disebut sebagian ("sensor orbit" untuk ORBIT PROTOTYPE): cukup satu kata khas yang cocok, asal tidak ambigu.
-    words = _distinctive_words(target)
-    by_word = [v for v in vessels if words & _distinctive_words(normalize_ship_name(v["name"]))]
+    # Nama disebut sebagian ("sensor orbit" untuk ORBIT PROTOTYPE): SEMUA kata khas yang disebut harus ada di nama
+    # kapal. Satu kata yang sama saja tidak cukup: "BG MAD 330 2" tidak boleh menjawab BG LUD 330 12.
+    words = set(_distinctive_words(target))
+    if not words:
+        return None
+    by_word = [v for v in vessels if words <= set(_distinctive_words(normalize_ship_name(v["name"])))]
     return by_word[0] if len(by_word) == 1 else None

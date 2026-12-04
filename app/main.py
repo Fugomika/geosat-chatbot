@@ -321,6 +321,9 @@ async def process_text(phone: str, text: str, vessels: list[dict[str, Any]]) -> 
     # LLM kadang mengosongkan ship_name walau nama kapal disebut; cari di teks asli, tetap dalam daftar milik client.
     elif picked := geosat.match_vessel(vessels, text):
         vessel = picked
+    # Ada kata yang tampak seperti nama kapal tetapi tidak cocok: tolak, jangan jatuh ke kapal terakhir di konteks.
+    elif unknown := geosat.unmatched_name(text):
+        return Outcome(messages.vessel_not_found(unknown), "vessel_not_found", intent=intent, llm_called=llm_called)
     else:
         choices = candidates(intent, vessels)
         if len(choices) == 1:
